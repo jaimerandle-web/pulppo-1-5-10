@@ -58,7 +58,7 @@ export function corteTexto([m, d]: [number, number]): string {
 }
 
 // ── agregados por inmobiliaria y por asesor ────────────────────────────────────
-interface Inmo {
+export interface Inmo {
     cobrada: number; opsCobradas: Set<string>; cierresVenta: number; cierresRenta: number; ventas: number[];
     leads: number; respondidos: number; resp: number[]; visitas: number;
     contactos: Set<string>; contactosVisita: Set<string>; contactosCierre: Set<string>;
@@ -70,10 +70,10 @@ interface Inmo {
 export type SerieKey = 'leads' | 'visitas' | 'cierres' | 'cobrada' | 'captaciones' | 'firmadas';
 const mesDe = (d: Date) => new Date(d.getTime() - MX).getUTCMonth();
 interface Asesor { cobrada: number; ops: Set<string>; leads: number; contactos: Set<string>; cierres: Set<string>; resp: number[]; visitas: number; exclusivas: number; firmadas: number; cerradas: Set<string>; captaciones: number }
-interface Venta { e: string | null; v: number; codigo: string | null; closed: Date; created: Date | null; cid: string | null; raw: unknown; tipo: string }
-interface Red { inmo: Map<string, Inmo>; asesor: Map<string, Asesor>; ventas: Map<string, Venta[]> }
+export interface Venta { e: string | null; v: number; codigo: string | null; closed: Date; created: Date | null; cid: string | null; raw: unknown; tipo: string }
+export interface Red { inmo: Map<string, Inmo>; asesor: Map<string, Asesor>; ventas: Map<string, Venta[]> }
 
-const nuevaInmo = (): Inmo => ({
+export const nuevaInmo = (): Inmo => ({
     cobrada: 0, opsCobradas: new Set(), cierresVenta: 0, cierresRenta: 0, ventas: [], leads: 0, respondidos: 0, resp: [], visitas: 0,
     contactos: new Set(), contactosVisita: new Set(), contactosCierre: new Set(), captaciones: 0, exclusivas: 0, firmadas: 0,
     asesoresCobro: new Set(), ascensos: 0, ofertas: 0, contactosOferta: new Set(),
@@ -289,7 +289,7 @@ async function barrer(y: number, c: [number, number]): Promise<Red> {
 }
 
 const redCache = new Map<string, { at: number; p: Promise<Red> }>();
-function red(y: number, c: [number, number]): Promise<Red> {
+export function red(y: number, c: [number, number]): Promise<Red> {
     const key = `${y}:${c.join('-')}`;
     const hit = redCache.get(key);
     if (hit && Date.now() - hit.at < 12 * 3600_000) return hit.p;
@@ -300,7 +300,7 @@ function red(y: number, c: [number, number]): Promise<Red> {
 }
 
 let invCache: { at: number; p: Promise<Map<string, number>> } | null = null;
-function inventarioHoy(): Promise<Map<string, number>> {
+export function inventarioHoy(): Promise<Map<string, number>> {
     if (invCache && Date.now() - invCache.at < 12 * 3600_000) return invCache.p;
     const p = (async () => {
         const db = await getDb();
@@ -400,7 +400,7 @@ const DEF: Array<{ key: string; label: string; grupo: string; fmt: Fmt; dir: 1 |
         ayuda: 'Asesores que terminan el periodo en un nivel más alto (Estándar → Profesional → Élite) que el que tenían el 1 de enero.' },
 ];
 
-const fmtVal = (v: number, f: Fmt) => {
+export const fmtVal = (v: number, f: Fmt) => {
     if (f === 'money') return v >= 1e6 ? `$${(v / 1e6).toFixed(1)} MDP` : `$${Math.round(v).toLocaleString('es-MX')}`;
     if (f === 'pct') { const p = v * 100; return `${p < 1 ? p.toFixed(2) : p < 10 ? p.toFixed(1) : Math.round(p)}%`; }
     if (f === 'min') return v >= 90 ? `${(v / 60).toFixed(1)} h` : `${Math.round(v)} min`;
@@ -416,6 +416,14 @@ export async function tuAnio(companyId: string): Promise<TuAnio | null> {
     const años = [AÑO - 2, AÑO - 1, AÑO];
     const [r24, r25, r26, inv] = await Promise.all([red(años[0], c), red(años[1], c), red(años[2], c), inventarioHoy()]);
     const R: Record<number, Red> = { [años[0]]: r24, [años[1]]: r25, [años[2]]: r26 };
+    return armarTuAnio(k, R, inv, c, () => Promise.all([inventarioDe(k, companyId), equipoDe(k)]));
+}
+
+/** El cálculo de «Tu año» sobre los agregados ya barridos. Separado de `tuAnio` para que la inmobiliaria DEMO
+ *  (lib/tu2026Demo.ts) pase por exactamente las mismas reglas de logros, pendientes, embudo y tasas de la red. */
+export async function armarTuAnio(k: string, R: Record<number, Red>, inv: Map<string, number>, c: [number, number],
+    extras: () => Promise<[Inventario | null, Equipo]>): Promise<TuAnio> {
+    const años = [AÑO - 2, AÑO - 1, AÑO];
 
     // pares: cuartil de inventario publicado hoy entre las inmobiliarias de la lista con inventario
     const orden = [...inv.entries()].filter(([, n]) => n > 0).sort((a, b) => a[1] - b[1]);
@@ -550,7 +558,7 @@ export async function tuAnio(companyId: string): Promise<TuAnio | null> {
     // parejos: tantos pendientes como logros (Ale no quería 1 logro contra 3 pendientes); al menos uno si lo hay
     const logros = elegir('logro', 3);
     const falto = elegir('falto', Math.max(1, logros.length));
-    const [inventario, equipo] = await Promise.all([inventarioDe(k, companyId), equipoDe(k)]);
+    const [inventario, equipo] = await extras();
     return {
         inmobiliaria: k, corte: corteTexto(c), años,
         pares: { n: grupo.length, desde: grupo[0]?.[1] ?? 0, hasta: grupo[grupo.length - 1]?.[1] ?? 0, publicadas: inv.get(k) ?? 0 },
@@ -669,6 +677,26 @@ export interface Reconocimientos {
 
 const limpio = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+/** Títulos, motivo y regla de cada premio (los usa también la inmobiliaria DEMO). */
+export const PREMIO_TXT = {
+    broker: { titulo: 'Broker del año', porque: 'Por ser quien más comisión cobró este año.',
+        regla: 'Comisión cobrada en el año, repartida por rol en cada operación (como en los premios de la gala). En redes no va el monto.' },
+    captacion: { titulo: 'Captación del año', porque: 'Por firmar más exclusivas que nadie en el equipo.',
+        regla: 'Exclusivas que arrancaron en el año con contrato completo en la plataforma; desempata el total de exclusivas.' },
+    relampago: { titulo: 'Respuesta relámpago', porque: 'Por ser quien más rápido le contesta a sus clientes.',
+        regla: 'Mediana del tiempo de 1ª respuesta con al menos 20 leads respondidos de 8 am a 8 pm; sin respuestas automáticas (<10 s).' },
+    visitas: { titulo: 'Récord de visitas', porque: 'Por ser quien más visitas hizo en el año.',
+        regla: 'Visitas confirmadas o pendientes con fecha en el año (mínimo 5).' },
+    conversion: { titulo: 'Mejor conversión', porque: 'Por convertir en cierre la mayor parte de sus leads.',
+        regla: 'De las personas que le escribieron en el año (mínimo 40), cuántas compraron o rentaron con esa persona.' },
+    ventaMayor: { titulo: 'Venta del año', porque: 'Por cerrar la venta de mayor valor de la inmobiliaria.',
+        regla: 'Precio de cierre de las ventas cerradas en el año (la mejor de cada broker). En redes no se muestra el monto.' },
+    ventaRapida: { titulo: 'Venta más rápida', porque: 'Por llevar a un cliente del primer contacto al cierre en tiempo récord.',
+        regla: 'Días del primer lead del comprador al cierre. Ventas de $2 MDP o más, sin terrenos, con el lead anterior a la operación.' },
+    ascenso: { titulo: 'Ascenso del año', porque: 'Por subir de nivel gracias a su desempeño.',
+        regla: 'Brokers que llegaron por primera vez a un nivel (Profesional o Élite) en algún corte del año; si ya lo habían tenido antes, no cuenta. Lo recibe cada uno.' },
+} as const;
+
 export async function reconocimientos(companyId: string): Promise<Reconocimientos | null> {
     const { am, bajas, compInmo, agenteInmo } = await base();
     const k = compInmo.get(companyId);
@@ -688,31 +716,25 @@ export async function reconocimientos(companyId: string): Promise<Reconocimiento
     const ops = (n: number) => `${n} ${n === 1 ? 'operación' : 'operaciones'}`;
 
     const premios: Premio[] = [];
-    premios.push({ key: 'broker', titulo: 'Broker del año', porque: 'Por ser quien más comisión cobró este año.',
-        regla: 'Comisión cobrada en el año, repartida por rol en cada operación (como en los premios de la gala). En redes no va el monto.',
+    premios.push({ key: 'broker', ...PREMIO_TXT.broker,
         podio: top3(mios.filter(([, s]) => s.cobrada > 0).sort((a, b) => b[1].cobrada - a[1].cobrada))
             .map(([e, s], i) => persona(e, i + 1, money(s.cobrada), ops(s.ops.size), i ? '' : 'Mayor comisión', i ? '' : `cobrada de la inmobiliaria ${k}`)) });
-    premios.push({ key: 'captacion', titulo: 'Captación del año', porque: 'Por firmar más exclusivas que nadie en el equipo.',
-        regla: 'Exclusivas que arrancaron en el año con contrato completo en la plataforma; desempata el total de exclusivas.',
+    premios.push({ key: 'captacion', ...PREMIO_TXT.captacion,
         podio: top3(mios.filter(([, s]) => s.firmadas > 0).sort((a, b) => b[1].firmadas - a[1].firmadas || b[1].exclusivas - a[1].exclusivas))
             .map(([e, s], i) => persona(e, i + 1, `${s.firmadas} ${s.firmadas === 1 ? 'exclusiva firmada' : 'exclusivas firmadas'}`, `de ${s.exclusivas} exclusivas`)) });
-    premios.push({ key: 'relampago', titulo: 'Respuesta relámpago', porque: 'Por ser quien más rápido le contesta a sus clientes.',
-        regla: 'Mediana del tiempo de 1ª respuesta con al menos 20 leads respondidos de 8 am a 8 pm; sin respuestas automáticas (<10 s).',
+    premios.push({ key: 'relampago', ...PREMIO_TXT.relampago,
         podio: top3(mios.filter(([, s]) => s.resp.length >= 20).map(([e, s]) => [e, median(s.resp)!, s.resp.length] as const).sort((a, b) => a[1] - b[1]))
             .map(([e, m, n], i) => persona(e, i + 1, fmtVal(m, 'min'), `${n} leads respondidos`, fmtVal(m, 'min'), 'para contestar a sus clientes')) });
-    premios.push({ key: 'visitas', titulo: 'Récord de visitas', porque: 'Por ser quien más visitas hizo en el año.',
-        regla: 'Visitas confirmadas o pendientes con fecha en el año (mínimo 5).',
+    premios.push({ key: 'visitas', ...PREMIO_TXT.visitas,
         podio: top3(mios.filter(([, s]) => s.visitas >= 5).sort((a, b) => b[1].visitas - a[1].visitas))
             .map(([e, s], i) => persona(e, i + 1, `${s.visitas.toLocaleString('es-MX')} visitas`, `${s.leads.toLocaleString('es-MX')} leads atendidos`, `${s.visitas.toLocaleString('es-MX')} visitas`, 'en el año')) });
-    premios.push({ key: 'conversion', titulo: 'Mejor conversión', porque: 'Por convertir en cierre la mayor parte de sus leads.',
-        regla: 'De las personas que le escribieron en el año (mínimo 40), cuántas compraron o rentaron con esa persona.',
+    premios.push({ key: 'conversion', ...PREMIO_TXT.conversion,
         podio: top3(mios.filter(([, s]) => s.contactos.size >= 40 && s.cierres.size > 0)
             .sort((a, b) => b[1].cierres.size / b[1].contactos.size - a[1].cierres.size / a[1].contactos.size || b[1].cierres.size - a[1].cierres.size))
             .map(([e, s], i) => persona(e, i + 1, fmtVal(s.cierres.size / s.contactos.size, 'pct'), `${s.cierres.size} de ${s.contactos.size} personas`, `${s.cierres.size} de ${s.contactos.size}`, 'personas que le escribieron cerraron')) });
 
     const ventas = (r.ventas.get(k) ?? []).filter((v) => v.e && !bajas.has(v.e));
-    premios.push({ key: 'ventaMayor', titulo: 'Venta del año', porque: 'Por cerrar la venta de mayor valor de la inmobiliaria.',
-        regla: 'Precio de cierre de las ventas cerradas en el año (la mejor de cada broker). En redes no se muestra el monto.',
+    premios.push({ key: 'ventaMayor', ...PREMIO_TXT.ventaMayor,
         podio: top3([...ventas].sort((a, b) => b.v - a.v).filter((v, i, xs) => xs.findIndex((x) => x.e === v.e) === i))
             .map((v, i) => persona(v.e!, i + 1, money(v.v), v.codigo ?? '', '', '')) });
 
@@ -723,8 +745,7 @@ export async function reconocimientos(companyId: string): Promise<Reconocimiento
         const cid = String(dig(l, 'contact', '_id') ?? '');
         if (isDate(l.createdAt)) primer.set(cid, Math.min(primer.get(cid) ?? Infinity, l.createdAt.getTime()));
     }
-    premios.push({ key: 'ventaRapida', titulo: 'Venta más rápida', porque: 'Por llevar a un cliente del primer contacto al cierre en tiempo récord.',
-        regla: 'Días del primer lead del comprador al cierre. Ventas de $2 MDP o más, sin terrenos, con el lead anterior a la operación.',
+    premios.push({ key: 'ventaRapida', ...PREMIO_TXT.ventaRapida,
         podio: top3(rapidas.map((v) => {
             const l = primer.get(v.cid!);
             const ok = l != null && (!v.created || l <= v.created.getTime());
@@ -744,8 +765,7 @@ export async function reconocimientos(companyId: string): Promise<Reconocimiento
         const badge = x.a === 'elite' || x.a === 'professional' ? (x.a as NivelKey) : undefined;
         asc.push({ ...persona(e, 1, t, `desde ${MES[new Date(x.ts.getTime() - DIA).getUTCMonth()]}`), badge });
     }
-    premios.push({ key: 'ascenso', titulo: 'Ascenso del año', porque: 'Por subir de nivel gracias a su desempeño.', varios: true,
-        regla: 'Brokers que llegaron por primera vez a un nivel (Profesional o Élite) en algún corte del año; si ya lo habían tenido antes, no cuenta. Lo recibe cada uno.',
+    premios.push({ key: 'ascenso', ...PREMIO_TXT.ascenso, varios: true,
         podio: asc.sort((a, b) => b.valor.localeCompare(a.valor)) });
 
     // diplomas: todo el equipo activo, con su nivel de HOY

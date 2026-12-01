@@ -29,7 +29,7 @@ const r = rng(20260808);
 const pick = <T,>(xs: T[]): T => xs[Math.floor(r() * xs.length)];
 const ent = (a: number, b: number) => Math.floor(a + r() * (b - a + 1));
 
-const ASESORES = ['Paulina Bracamontes', 'Andrés Quintanar', 'Lucero Madrigal', 'Joaquín Berriozábal',
+export const ASESORES = ['Paulina Bracamontes', 'Andrés Quintanar', 'Lucero Madrigal', 'Joaquín Berriozábal',
     'Bruno Aramburu', 'Ivanna Isunza', 'Rodrigo Necoechea', 'Camila Tagle'];
 
 // Colonia, demanda de la zona, y $/m² de referencia. Mezcla de zonas caras y medias para que la
