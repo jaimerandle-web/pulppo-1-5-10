@@ -4,7 +4,7 @@
  * «Tu 2026»: el cierre de año de la inmobiliaria (Master Experience, 3-dic-2026). Ver `lib/tu2026.ts`.
  *
  *   · Tu año — para el dueño: sus números de 2024, 2025 y 2026 (mismo corte) en tarjetas con mini-gráfica,
- *     y «Logros del año» / «Lo que faltó para romperla» SÓLO contra sí misma. Los pares sólo los ve Pulppo.
+ *     y «Logros del año» / «Lo que faltó para romperla» SÓLO contra sí misma (sin pares ni red desde el 1-dic).
  *   · Reconocimientos — para sus asesores: 8 premios dentro de la inmobiliaria (podio de 3), cada lugar con su
  *     carta (PDF, firman el master broker y Pulppo) y sus piezas para redes (post 4:5 e historia 9:16, SIN montos);
  *     y un diploma de cierre de año para todo el equipo, con el badge de su nivel.
@@ -95,7 +95,6 @@ function Ayuda({ texto }: { texto: string }) {
 // ── TU AÑO ────────────────────────────────────────────────────────────────────
 function TuAnioView({ companyId, interno }: { companyId: string; interno: boolean }) {
     const { d, err } = useApi<TuAnio>(`/api/mb-tu2026?company=${companyId}&vista=anio`);
-    const [conPares, setConPares] = useState(false);
     if (!d) return <Cargando err={err} />;
     const grupos = [...new Set(d.metricas.map((m) => m.grupo))];
     const ant = d.años[1];
@@ -109,19 +108,7 @@ function TuAnioView({ companyId, interno }: { companyId: string; interno: boolea
                     Tu inmobiliaria contra sí misma, con el mismo periodo en los tres años: <b style={{ color: BLK }}>{d.corte}</b>.
                 </div>
                 {interno && <PresentacionKam d={d} companyId={companyId} />}
-                {interno && d.pares && (
-                    <label style={{ fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', color: MUTED }}>
-                        <input type="checkbox" checked={conPares} onChange={(e) => setConPares(e.target.checked)} />
-                        Ver contra pares (sólo Pulppo)
-                    </label>
-                )}
             </div>
-            {interno && conPares && d.pares && (
-                <div style={{ fontSize: 12, color: MUTED, background: LGT, padding: '8px 12px', marginBottom: 18 }}>
-                    Pares = las {d.pares.n} inmobiliarias con {d.pares.desde.toLocaleString('es-MX')}–{d.pares.hasta.toLocaleString('es-MX')} propiedades
-                    publicadas (esta tiene {d.pares.publicadas.toLocaleString('es-MX')}). Para preparar la 1:1: la inmobiliaria no lo ve.
-                </div>
-            )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, marginBottom: 34 }}>
                 <Hallazgos titulo="Logros del año" color={SEA} items={d.logros}
@@ -135,7 +122,7 @@ function TuAnioView({ companyId, interno }: { companyId: string; interno: boolea
                     <div style={{ ...tag, marginBottom: 12 }}>{g}</div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 12 }}>
                         {d.metricas.filter((m) => m.grupo === g).map((m) => (
-                            <MetricaCard key={m.key} m={m} años={d.años} corte={d.corte} marca={marca.get(m.key)} pares={interno && conPares} grande={g === 'Resultados'} />
+                            <MetricaCard key={m.key} m={m} años={d.años} corte={d.corte} marca={marca.get(m.key)} grande={g === 'Resultados'} />
                         ))}
                     </div>
                 </div>
@@ -202,11 +189,11 @@ function MesAMes({ d }: { d: TuAnio }) {
     );
 }
 
-/** Embudo por PERSONAS y las tres tasas contra el promedio de Pulppo (sólo tasas: en volumen sería spoiler). */
+/** Embudo por PERSONAS y sus tres tasas, este año contra el pasado (sin comparar contra la red: Ale, 1-dic). */
 function EmbudoView({ d }: { d: TuAnio }) {
     const e = d.embudo, top = Math.max(e.pasos[0]?.n ?? 0, 1);
     return (
-        <Seccion titulo="Cómo convierte tu equipo" sub="Personas que te escribieron en el periodo y hasta dónde llegaron. Contra el promedio de Pulppo sólo se comparan tasas, nunca volumen.">
+        <Seccion titulo="Cómo convierte tu equipo" sub="Personas que te escribieron en el periodo y hasta dónde llegaron.">
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 28 }}>
                 <div>
                     {e.pasos.map((p, i) => (
@@ -224,19 +211,19 @@ function EmbudoView({ d }: { d: TuAnio }) {
                 </div>
                 <div style={{ border: `0.5px solid ${LINE}`, padding: '14px 18px', alignSelf: 'start' }}>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: '10px 18px', alignItems: 'baseline' }}>
-                        <span style={tag}>Contra Pulppo</span><span style={{ ...tag, textAlign: 'right' }}>Tú</span><span style={{ ...tag, textAlign: 'right', color: MUTED }}>Pulppo</span>
+                        <span style={tag}>Tus tasas</span><span style={{ ...tag, textAlign: 'right' }}>{d.años[2]}</span><span style={{ ...tag, textAlign: 'right', color: MUTED }}>{d.años[1]}</span>
                         {e.tasas.map((t) => {
-                            const arriba = t.yo != null && t.red != null && t.yo > t.red;
+                            const arriba = t.yo != null && t.ant != null && t.yo > t.ant;
                             return [
                                 <span key={t.key + 'l'} style={{ fontSize: 13, borderTop: `0.5px solid ${LINE}`, paddingTop: 8 }}>{t.label}</span>,
                                 <span key={t.key + 'y'} style={{ fontSize: 14, fontWeight: 700, textAlign: 'right', borderTop: `0.5px solid ${LINE}`, paddingTop: 8, color: t.yo == null ? MUTED : arriba ? SEA : BLK }}>
                                     {t.yo == null ? '—' : <>{arriba && <span style={{ fontSize: 10 }}>▲ </span>}{fmt(t.yo, 'pct')}</>}
                                 </span>,
-                                <span key={t.key + 'r'} style={{ fontSize: 13, color: MUTED, textAlign: 'right', borderTop: `0.5px solid ${LINE}`, paddingTop: 8 }}>{fmt(t.red, 'pct')}</span>,
+                                <span key={t.key + 'r'} style={{ fontSize: 13, color: MUTED, textAlign: 'right', borderTop: `0.5px solid ${LINE}`, paddingTop: 8 }}>{fmt(t.ant, 'pct')}</span>,
                             ];
                         })}
                     </div>
-                    <div style={{ fontSize: 11, color: MUTED, marginTop: 10, lineHeight: 1.4 }}>Promedio de las inmobiliarias de Pulppo con al menos 30 personas (o 10 que visitaron). Con menos que eso no se compara.</div>
+                    <div style={{ fontSize: 11, color: MUTED, marginTop: 10, lineHeight: 1.4 }}>Mismo periodo en los dos años. Con menos de 30 personas (o 10 que visitaron) la tasa no se calcula.</div>
                 </div>
             </div>
         </Seccion>
@@ -317,7 +304,7 @@ function Hallazgos({ titulo, color, items, vacio }: { titulo: string; color: str
     );
 }
 
-function MetricaCard({ m, años, corte, marca, pares, grande }: { m: Metrica; años: number[]; corte: string; marca?: 'logro' | 'falto'; pares: boolean; grande: boolean }) {
+function MetricaCard({ m, años, corte, marca, grande }: { m: Metrica; años: number[]; corte: string; marca?: 'logro' | 'falto'; grande: boolean }) {
     const [a0, a1, a2] = años;
     const v = m.valores[a2], ant = m.valores[a1];
     const ch = v != null && ant != null && ant > 0 ? (v - ant) / ant : null;
@@ -342,11 +329,6 @@ function MetricaCard({ m, años, corte, marca, pares, grande }: { m: Metrica; a�
                 )}
             </div>
             <Barras vals={[a0, a1, a2].map((y) => m.valores[y])} años={[a0, a1, a2]} f={m.fmt} />
-            {pares && m.pares != null && (
-                <div style={{ fontSize: 11, color: MUTED, marginTop: 8, borderTop: `0.5px solid ${LINE}`, paddingTop: 6 }}>
-                    Pares: {fmt(m.pares, m.fmt)}{m.pctl != null ? ` · supera al ${m.pctl}%` : ''}
-                </div>
-            )}
         </div>
     );
 }

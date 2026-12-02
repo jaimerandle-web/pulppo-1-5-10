@@ -200,9 +200,9 @@ ${mm.mayor ? `<div class="dato"><div class="tag">Venta más grande</div><div cla
     const e = d.embudo, top = Math.max(e.pasos[0]?.n ?? 0, 1);
     L.push(lam(4, 'Cómo convierte tu equipo', 'Personas que te escribieron en el periodo y hasta dónde llegaron.',
         `<div class="emb"><div>${e.pasos.map((p, i) => `<div class="paso"><div class="pl"><b>${esc(p.label)}</b><span><span class="pn">${p.n.toLocaleString('es-MX')}</span>${i && e.pasos[i - 1].n ? ` <span class="ps">${fmt(p.n / e.pasos[i - 1].n, 'pct')} del paso anterior</span>` : ''}</span></div><div class="pt"><div style="width:${Math.max(0.6, (100 * p.n) / top)}%;background:${i === e.pasos.length - 1 ? BLK : FAINT}"></div></div></div>`).join('')}</div>
-<div class="vs"><div class="vr"><span class="tag">Contra Pulppo</span><span class="tag r">Tú</span><span class="tag r" style="color:${MUTED}">Pulppo</span></div>
-${e.tasas.map((t) => { const up = t.yo != null && t.red != null && t.yo > t.red; return `<div class="vr"><span>${esc(t.label)}</span><b class="r" style="color:${up ? SEA : BLK}">${t.yo == null ? '—' : `${up ? '▲ ' : ''}${fmt(t.yo, 'pct')}`}</b><span class="r" style="color:${MUTED}">${fmt(t.red, 'pct')}</span></div>`; }).join('')}
-<div class="nota" style="margin-top:10px">Promedio de las inmobiliarias de Pulppo con al menos 30 personas (o 10 que visitaron). Sólo tasas: en volumen no se compara.</div></div></div>`));
+<div class="vs"><div class="vr"><span class="tag">Tus tasas</span><span class="tag r">${d.años[2]}</span><span class="tag r" style="color:${MUTED}">${d.años[1]}</span></div>
+${e.tasas.map((t) => { const up = t.yo != null && t.ant != null && t.yo > t.ant; return `<div class="vr"><span>${esc(t.label)}</span><b class="r" style="color:${up ? SEA : BLK}">${t.yo == null ? '—' : `${up ? '▲ ' : ''}${fmt(t.yo, 'pct')}`}</b><span class="r" style="color:${MUTED}">${fmt(t.ant, 'pct')}</span></div>`; }).join('')}
+<div class="nota" style="margin-top:10px">Mismo periodo en los dos años. Con menos de 30 personas (o 10 que visitaron) la tasa no se calcula.</div></div></div>`));
     // 5 · inventario
     const inv = d.inventario;
     if (inv) {

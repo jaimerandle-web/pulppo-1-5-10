@@ -46,10 +46,9 @@ const enHorario = (d: Date) => { const h = new Date(d.getTime() - MX).getUTCHour
 
 /** Corte común a todos los años: [mes, día] del primer día que NO entra. Hoy a las 00:00 MX (ayer completo);
  *  desde diciembre, el 1-dic (ene–nov completo). */
-export function corte(hoy = new Date()): [number, number] {
-    const x = new Date(hoy.getTime() - MX);
-    if (x.getUTCFullYear() > AÑO || x.getUTCMonth() === 11) return [11, 1];
-    return [x.getUTCMonth(), x.getUTCDate()];
+export function corte(): [number, number] {
+    // FIJO al cierre de noviembre (Ale, 1-dic-2026): 1 de enero al 30 de noviembre de cada año, sin recalcular
+    return [11, 1];
 }
 const ventana = (y: number, [m, d]: [number, number]) => ({ A: new Date(Date.UTC(y, 0, 1) + MX), B: new Date(Date.UTC(y, m, d) + MX) });
 export function corteTexto([m, d]: [number, number]): string {
@@ -104,6 +103,11 @@ function subidaNeta(hs: [Date, string][], A: Date, B: Date): boolean {
         if (ts.getTime() < B.getTime() + 2 * DIA) fin = l;
     }
     return !!ini && !!fin && (ORD[fin] ?? 0) > (ORD[ini] ?? 0);
+}
+
+/** Todas las compañías de las inmobiliarias de la lista (para la foto fija de «Tu 2026»: scripts/tu2026_foto.ts). */
+export async function companiasTu2026(): Promise<string[]> {
+    return [...(await base()).compInmo.keys()];
 }
 
 interface Base { am: AgentMaps; bajas: Set<string>; compInmo: Map<string, string>; agenteInmo: Map<string, string> }
@@ -345,8 +349,8 @@ export interface Mensual {
 export interface Embudo {
     /** PERSONAS (no leads): quienes escribieron, y de ellas cuántas visitaron, ofertaron y cerraron */
     pasos: { label: string; n: number }[];
-    /** tasas contra el promedio de Pulppo: SÓLO tasas (en volumen las grandes siempre ganan y sería spoiler) */
-    tasas: { key: string; label: string; yo: number | null; red: number | null }[];
+    /** las tres tasas de este año contra las del año pasado de la MISMA inmobiliaria (sin comparar contra la red: Ale, 1-dic) */
+    tasas: { key: string; label: string; yo: number | null; ant: number | null }[];
 }
 export interface Inventario {
     hoy: { venta: number; renta: number }; ene: { venta: number; renta: number };
@@ -425,27 +429,13 @@ export async function armarTuAnio(k: string, R: Record<number, Red>, inv: Map<st
     extras: () => Promise<[Inventario | null, Equipo]>): Promise<TuAnio> {
     const años = [AÑO - 2, AÑO - 1, AÑO];
 
-    // pares: cuartil de inventario publicado hoy entre las inmobiliarias de la lista con inventario
-    const orden = [...inv.entries()].filter(([, n]) => n > 0).sort((a, b) => a[1] - b[1]);
-    const pos = orden.findIndex(([x]) => x === k);
-    const q = pos < 0 ? 0 : Math.min(3, Math.floor((pos * 4) / orden.length));
-    const grupo = orden.filter((_, i) => Math.min(3, Math.floor((i * 4) / orden.length)) === q);
-    const pares = grupo.map(([x]) => x).filter((x) => x !== k);
-
     const metricas: Metrica[] = DEF.map((d) => {
         const valores: Record<number, number | null> = {};
         for (const y of años) {
             const r = R[y].inmo.get(k);
             valores[y] = d.min && r && !d.min(r) ? null : d.min && !r ? null : d.f(r);
         }
-        const pv = pares.map((x) => R[AÑO].inmo.get(x)).filter((r) => !d.min || (r && d.min(r))).map((r) => d.f(r)).filter((v): v is number => v != null);
-        const yo = valores[AÑO];
-        let pctl: number | null = null;
-        if (yo != null && pv.length >= 4 && d.dir !== 0) {
-            const peor = pv.filter((v) => (d.dir === 1 ? v < yo : v > yo)).length, igual = pv.filter((v) => v === yo).length;
-            pctl = Math.round((100 * (peor + igual / 2)) / pv.length);
-        }
-        return { key: d.key, label: d.label, grupo: d.grupo, fmt: d.fmt, dir: d.dir, ayuda: d.ayuda, valores, pares: median(pv), pctl };
+        return { key: d.key, label: d.label, grupo: d.grupo, fmt: d.fmt, dir: d.dir, ayuda: d.ayuda, valores, pares: null, pctl: null };
     });
 
     // ── hallazgos: SÓLO contra sí misma (Ale, 20-nov): contra los pares sería spoiler de la gala y, para las grandes,
@@ -472,17 +462,16 @@ export async function armarTuAnio(k: string, R: Record<number, Red>, inv: Map<st
         mayor: big ? { valor: big.v, tipo: big.tipo, fecha: fecha(big.closed), codigo: big.codigo } : null,
     };
 
-    // ── embudo por personas y tasas contra el promedio de Pulppo (muestra mínima: 30 personas / 10 que visitaron) ──
+    // ── embudo por personas y sus tasas, este año contra el pasado (muestra mínima: 30 personas / 10 que visitaron) ──
     const visCierre = (r: Inmo) => [...r.contactosCierre].filter((x) => r.contactosVisita.has(x)).length;
-    let sc = 0, sv = 0, scc = 0, svv = 0, svc = 0;
-    for (const r of R[AÑO].inmo.values()) {
-        if (r.contactos.size >= 30) { sc += r.contactos.size; sv += r.contactosVisita.size; scc += r.contactosCierre.size; }
-        if (r.contactosVisita.size >= 10) { svv += r.contactosVisita.size; svc += visCierre(r); }
-    }
+    const r25i = R[AÑO - 1].inmo.get(k);
+    const tv = (r?: Inmo) => (r && r.contactos.size >= 30 ? r.contactosVisita.size / r.contactos.size : null);
+    const vc = (r?: Inmo) => (r && r.contactosVisita.size >= 10 ? visCierre(r) / r.contactosVisita.size : null);
+    const lc = (r?: Inmo) => (r && r.contactos.size >= 30 ? r.contactosCierre.size / r.contactos.size : null);
     const tasas: Embudo['tasas'] = [
-        { key: 'tasaVisita', label: 'Lead → visita', yo: r26i && r26i.contactos.size >= 30 ? r26i.contactosVisita.size / r26i.contactos.size : null, red: sc ? sv / sc : null },
-        { key: 'visitaCierre', label: 'Visita → cierre', yo: r26i && r26i.contactosVisita.size >= 10 ? visCierre(r26i) / r26i.contactosVisita.size : null, red: svv ? svc / svv : null },
-        { key: 'leadCierre', label: 'Lead → cierre', yo: r26i && r26i.contactos.size >= 30 ? r26i.contactosCierre.size / r26i.contactos.size : null, red: sc ? scc / sc : null },
+        { key: 'tasaVisita', label: 'Lead → visita', yo: tv(r26i), ant: tv(r25i) },
+        { key: 'visitaCierre', label: 'Visita → cierre', yo: vc(r26i), ant: vc(r25i) },
+        { key: 'leadCierre', label: 'Lead → cierre', yo: lc(r26i), ant: lc(r25i) },
     ];
     const embudo: Embudo = {
         pasos: [
@@ -518,9 +507,6 @@ export async function armarTuAnio(k: string, R: Record<number, Red>, inv: Map<st
             if (n >= 1) t += m.key === 'tasaVisita'
                 ? (sube ? ` Son ~${n.toLocaleString('es-MX')} personas más visitando que con la tasa de ${AÑO - 1}.` : ` Con la tasa de ${AÑO - 1} serían ~${n.toLocaleString('es-MX')} personas más visitando.`)
                 : (sube ? ` Son ~${n} cierres más que con la conversión de ${AÑO - 1}.` : ` Con la conversión de ${AÑO - 1} serían ~${n} cierres más.`);
-            // bajó contra sí misma pero sigue arriba de la red: se dice, para que el mensaje sea justo (feedback de Karen)
-            const rd = tasas.find((x) => x.key === m.key)?.red;
-            if (!sube && rd != null && v > rd) t += ` Aun así, sigue arriba del promedio de Pulppo (${F(rd)}).`;
         } else t = `${Dicho}, ${sigPct((v - ant) / ant)} contra el mismo periodo de ${AÑO - 1} (${F(Math.abs(v - ant))} ${v > ant ? 'más' : 'menos'}).`;
         cand.push({ tipo: sube ? 'logro' : 'falto', vs: 'año', s: Math.min(Math.abs(cambio), 1.5) * d.peso, metrica: m.key, titulo: m.label, texto: t });
     }
@@ -561,7 +547,8 @@ export async function armarTuAnio(k: string, R: Record<number, Red>, inv: Map<st
     const [inventario, equipo] = await extras();
     return {
         inmobiliaria: k, corte: corteTexto(c), años,
-        pares: { n: grupo.length, desde: grupo[0]?.[1] ?? 0, hasta: grupo[grupo.length - 1]?.[1] ?? 0, publicadas: inv.get(k) ?? 0 },
+        // sin comparación contra pares ni contra la red: sólo año contra año (Ale, 1-dic-2026)
+        pares: null,
         metricas, logros, falto, mensual, embudo, inventario, equipo, generado: new Date().toISOString(),
     };
 }
