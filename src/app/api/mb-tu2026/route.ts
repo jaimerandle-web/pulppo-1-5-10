@@ -2,7 +2,7 @@
 //
 //   GET /api/mb-tu2026?company=<id>&vista=anio|reconocimientos
 //
-// Barrera doble: `canAccessCompany` y el piloto (`lib/tu2026Piloto.ts`: internos ya; masters desde el 3-dic).
+// Barrera doble: `canAccessCompany` y el piloto (`lib/tu2026Piloto.ts`: abierta para todas desde el 2-dic).
 // Sirve de la foto FIJA al 30-nov (lib/tu2026Foto.ts); en vivo sólo si la compañía no está en ella.
 import { NextRequest, NextResponse } from 'next/server';
 import { canAccessCompany, currentUser } from '@/lib/companyAccess';
