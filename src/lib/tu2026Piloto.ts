@@ -19,3 +19,9 @@ export function verTu2026(companyId: string | null | undefined, interno: boolean
     if (companyId === 'demo') return true;
     return interno || tu2026Abierta();
 }
+
+/** Botón «Enviar por correo» de Reconocimientos: sólo internos hasta que Ale lo apruebe con la prueba. */
+export const CORREO_PARA_MASTERS = false;
+export function correoTu2026(interno: boolean): boolean {
+    return interno || CORREO_PARA_MASTERS;
+}

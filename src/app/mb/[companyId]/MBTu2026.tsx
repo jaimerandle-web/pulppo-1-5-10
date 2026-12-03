@@ -66,7 +66,7 @@ export default function MBTu2026({ companyId, abierta, interno }: { companyId: s
                 {tab('anio', 'Tu año')}{tab('rec', 'Reconocimientos')}
             </div>
             <div style={{ display: vista === 'anio' ? 'block' : 'none' }}><TuAnioView companyId={companyId} interno={interno} /></div>
-            {vista === 'rec' && <RecView companyId={companyId} />}
+            {vista === 'rec' && <RecView companyId={companyId} interno={interno} />}
         </div>
     );
 }
@@ -380,7 +380,7 @@ const NIVEL: Record<NivelKey, { label: string; img: string; msg: 'msgElite' | 'm
 };
 const LUGAR = ['', 'Primer lugar', 'Segundo lugar', 'Tercer lugar'];
 
-function RecView({ companyId }: { companyId: string }) {
+function RecView({ companyId, interno }: { companyId: string; interno: boolean }) {
     const { d, err } = useApi<Reconocimientos>(`/api/mb-tu2026?company=${companyId}&vista=reconocimientos`);
     const clave = `tu2026-firmas-${companyId}`;
     const [f, setF] = useState<Firmas>(FIRMAS0);
@@ -437,6 +437,7 @@ function RecView({ companyId }: { companyId: string }) {
             )}
 
             <Diplomas d={d} f={f} />
+            {interno && <EnviarCorreos companyId={companyId} d={d} f={f} />}
         </div>
     );
 }
@@ -565,6 +566,147 @@ function Diplomas({ d, f }: { d: Reconocimientos; f: Firmas }) {
     );
 }
 
+// ── correo de felicitación a cada broker (servidor: lib/tu2026Correo.ts + /api/mb-tu2026/correo) ──
+interface PersonaCorreo { email: string; first: string; nombre: string; premios: { p: Premio; g: Ganador }[]; diploma: Diploma | null }
+function personasCorreo(d: Reconocimientos): PersonaCorreo[] {
+    const m = new Map<string, PersonaCorreo>();
+    const P = (email: string, first: string, nombre: string) => m.get(email) ?? m.set(email, { email, first, nombre, premios: [], diploma: null }).get(email)!;
+    for (const x of d.equipo) P(x.email, x.first, x.nombre).diploma = x;
+    for (const p of d.premios) for (const g of p.podio) P(g.email, g.first, g.nombre).premios.push({ p, g });
+    return [...m.values()].sort((a, b) => b.premios.length - a.premios.length || a.nombre.localeCompare(b.nombre, 'es'));
+}
+const mensajeDe = (x: PersonaCorreo, f: Firmas) =>
+    !x.diploma ? f.cierre : sinActividad(x.diploma) ? f.msgBienvenida : f[NIVEL[x.diploma.nivel].msg];
+
+/** Post + historia de cada premio (máx. 3 premios), en JPEG para que el correo no pese de más. */
+async function piezasCorreo(x: PersonaCorreo, d: Reconocimientos) {
+    const out: { nombre: string; base64: string }[] = [];
+    for (const { p, g } of x.premios.slice(0, 3)) for (const tipo of ['post', 'historia'] as const) {
+        const cv = await pintarPieza(p, g, d, tipo);
+        out.push({ nombre: nombrePieza(p, g, tipo), base64: cv.toDataURL('image/jpeg', 0.86).split(',')[1] });
+    }
+    return out;
+}
+
+function EnviarCorreos({ companyId, d, f }: { companyId: string; d: Reconocimientos; f: Firmas }) {
+    const ps = personasCorreo(d);
+    const clave = `tu2026-enviados-${companyId}`;
+    const [dest, setDest] = useState<{ yo: string; destinos: Record<string, { to: string; personal: boolean }> } | null>(null);
+    const [err, setErr] = useState('');
+    const [enviados, setEnviados] = useState<Record<string, string>>({});
+    const [estado, setEstado] = useState<Record<string, string>>({});
+    const [fuera, setFuera] = useState<Set<string>>(new Set());
+    const [prueba, setPrueba] = useState(ps[0]?.email ?? '');
+    const [confirmar, setConfirmar] = useState(false);
+    const [ocupado, setOcupado] = useState(false);
+    useEffect(() => {
+        try { const s = localStorage.getItem(clave); if (s) setEnviados(JSON.parse(s)); } catch { /* sin storage */ }
+        fetch(`/api/mb-tu2026/correo?company=${companyId}`).then(async (r) => {
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || 'No se pudo cargar');
+            setDest(j);
+        }).catch((e) => setErr(e instanceof Error ? e.message : 'No se pudo cargar'));
+    }, [companyId, clave]);
+
+    const textos = (x: PersonaCorreo) => ({ firma: f.dueno, cargo: f.duenoCargo, mensaje: mensajeDe(x, f) });
+    const verUrl = (x: PersonaCorreo) => {
+        const t = textos(x);
+        return `/api/mb-tu2026/correo?company=${companyId}&preview=${encodeURIComponent(x.email)}&firma=${encodeURIComponent(t.firma)}&cargo=${encodeURIComponent(t.cargo)}&mensaje=${encodeURIComponent(t.mensaje)}`;
+    };
+    const enviar = async (x: PersonaCorreo, esPrueba: boolean) => {
+        setEstado((s) => ({ ...s, [x.email]: 'Preparando…' }));
+        try {
+            const piezas = await piezasCorreo(x, d);
+            setEstado((s) => ({ ...s, [x.email]: 'Enviando…' }));
+            const r = await fetch('/api/mb-tu2026/correo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ company: companyId, email: x.email, prueba: esPrueba, textos: textos(x), piezas }) });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || 'No se pudo enviar');
+            setEstado((s) => ({ ...s, [x.email]: esPrueba ? `Prueba enviada a ${j.to}` : `Enviado a ${j.to}` }));
+            if (!esPrueba) setEnviados((s) => {
+                const n = { ...s, [x.email]: new Date().toISOString() };
+                try { localStorage.setItem(clave, JSON.stringify(n)); } catch { /* sin storage */ }
+                return n;
+            });
+            return true;
+        } catch (e) {
+            setEstado((s) => ({ ...s, [x.email]: `Error: ${e instanceof Error ? e.message : 'no se pudo enviar'}` }));
+            return false;
+        }
+    };
+    const pendientes = ps.filter((x) => !fuera.has(x.email) && !enviados[x.email]);
+    const enviarTodos = async () => {
+        setConfirmar(false); setOcupado(true);
+        for (const x of pendientes) await enviar(x, false);
+        setOcupado(false);
+    };
+    const sinPersonal = dest ? ps.filter((x) => dest.destinos[x.email] && !dest.destinos[x.email].personal).length : 0;
+    const btn = (on: boolean): CSSProperties => ({ padding: '8px 14px', fontSize: 13, fontWeight: 700, background: on ? BLK : LINE, color: '#fff', border: 'none', borderRadius: 2, cursor: on ? 'pointer' : 'default', fontFamily: 'inherit' });
+    const xPrueba = ps.find((x) => x.email === prueba);
+
+    return (
+        <div style={{ marginTop: 40, borderTop: `1px solid ${BLK}`, paddingTop: 22 }}>
+            <div style={{ fontFamily: serif, fontSize: 26, lineHeight: 1.15 }}>Mandar por correo a cada broker</div>
+            <div style={{ fontSize: 13, color: MUTED, marginTop: 4, marginBottom: 6, maxWidth: 760 }}>
+                Cada quien recibe UN correo con sus reconocimientos (sin montos), su año en números, su nivel con el mensaje de su
+                diploma y la firma de «Firmas y textos». Quien ganó algo lleva adjuntos su post y su historia. Llega a su correo
+                personal del perfil; si no tiene, a su correo de Pulppo. Si te contestan, la respuesta te llega a ti.
+            </div>
+            <div style={{ fontSize: 11, color: MUTED, marginBottom: 14 }}>Sólo lo ve el equipo Pulppo mientras lo probamos.</div>
+            {err && <div style={{ fontSize: 13, color: RED, marginBottom: 12 }}>{err}</div>}
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', background: LGT, padding: '12px 14px', marginBottom: 14 }}>
+                <span style={{ ...tag }}>Prueba</span>
+                <select value={prueba} onChange={(e) => setPrueba(e.target.value)} style={{ padding: '7px 8px', fontSize: 13, border: `1px solid ${LINE}`, fontFamily: 'inherit', maxWidth: 320 }}>
+                    {ps.map((x) => <option key={x.email} value={x.email}>{x.nombre}{x.premios.length ? ` · ${x.premios.length} premio${x.premios.length > 1 ? 's' : ''}` : ''}</option>)}
+                </select>
+                {xPrueba && <a href={verUrl(xPrueba)} target="_blank" rel="noreferrer" style={{ ...link }}>Ver el correo</a>}
+                <button disabled={!xPrueba || !dest || ocupado} onClick={() => xPrueba && enviar(xPrueba, true)} style={btn(!!xPrueba && !!dest && !ocupado)}>
+                    Mandármelo a mí{dest ? ` (${dest.yo})` : ''}
+                </button>
+                {xPrueba && estado[xPrueba.email] && <span style={{ fontSize: 12, color: estado[xPrueba.email].startsWith('Error') ? RED : SEA }}>{estado[xPrueba.email]}</span>}
+            </div>
+
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12 }}>
+                <span style={{ fontSize: 13 }}><b>{ps.length}</b> brokers · <b>{Object.keys(enviados).length}</b> ya enviados{dest && sinPersonal ? ` · ${sinPersonal} sin correo personal` : ''}</span>
+                <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {confirmar
+                        ? <>
+                            <span style={{ fontSize: 13, fontWeight: 700 }}>¿Mandar {pendientes.length} correos de verdad?</span>
+                            <button onClick={enviarTodos} style={btn(true)}>Sí, enviar</button>
+                            <button onClick={() => setConfirmar(false)} style={{ ...link }}>Cancelar</button>
+                        </>
+                        : <button disabled={!pendientes.length || !dest || ocupado} onClick={() => setConfirmar(true)} style={btn(!!pendientes.length && !!dest && !ocupado)}>
+                            {ocupado ? 'Enviando…' : `Enviar a ${pendientes.length} broker${pendientes.length === 1 ? '' : 's'}`}
+                        </button>}
+                </span>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 8 }}>
+                {ps.map((x) => {
+                    const ds = dest?.destinos[x.email], est = estado[x.email], ya = enviados[x.email];
+                    return (
+                        <div key={x.email} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 12px', border: `0.5px solid ${LINE}`, opacity: fuera.has(x.email) ? 0.5 : 1 }}>
+                            <input type="checkbox" disabled={!!ya} checked={!ya && !fuera.has(x.email)} aria-label={`Enviar a ${x.nombre}`}
+                                onChange={() => setFuera((s) => { const n = new Set(s); if (n.has(x.email)) n.delete(x.email); else n.add(x.email); return n; })}
+                                style={{ accentColor: BLK, flex: 'none', marginTop: 3 }} />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                                <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.nombre}</div>
+                                <div style={{ fontSize: 11, color: MUTED }}>{x.premios.length ? x.premios.map(({ p }) => p.titulo).join(' · ') : 'Diploma'}</div>
+                                <div style={{ fontSize: 11, color: ds && !ds.personal ? RED : MUTED, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                    {ds ? `${ds.to}${ds.personal ? '' : ' (sin correo personal)'}` : '…'}
+                                </div>
+                                {(ya || est) && <div style={{ fontSize: 11, color: est?.startsWith('Error') ? RED : SEA }}>{est ?? `Enviado el ${new Date(ya).toLocaleDateString('es-MX')}`}</div>}
+                            </div>
+                            <a href={verUrl(x)} target="_blank" rel="noreferrer" style={{ ...link, fontSize: 11 }}>Ver</a>
+                        </div>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
 // ── documentos para imprimir (se guardan como PDF desde el diálogo de impresión) ──
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const firma = (n: string, c: string) => `<div class="firma"><div class="raya"></div><div class="fn">${esc(n || ' ')}</div><div class="fc">${esc(c)}</div></div>`;
@@ -683,7 +825,7 @@ const PIEZA = {
     post: { eyeY: 110, R: 180, aro: 10, cy: 437, gapTit: 41, fT: 92, lT: 100, gapNom: 43, fN: 45, lN: 54, wN: 760, gapLin: 69, lin: 66, gapDet: 31, fD: 30, lD: 36, wD: 504, pie: 1200 },
     historia: { eyeY: 197, R: 211, aro: 12, cy: 646, gapTit: 49, fT: 108, lT: 118, gapNom: 49, fN: 53, lN: 64, wN: 892, gapLin: 81, lin: 78, gapDet: 41, fD: 37, lD: 44, wD: 592, pie: 1670 },
 };
-async function descargarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia') {
+async function pintarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia'): Promise<HTMLCanvasElement> {
     await ensureFonts();
     await document.fonts.load('700 40px "Nunito Sans"');
     const W = 1080, H = tipo === 'post' ? 1350 : 1920, c = PIEZA[tipo];
@@ -771,11 +913,19 @@ async function descargarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: '
     const pl = await loadImg('/tu2026/pulppo-blanco.png');
     if (pl) { const h = 62, w = (pl.naturalWidth * h) / pl.naturalHeight; ctx.drawImage(pl, W - 80 - w, pieY + (96 - h) / 2, w, h); }
 
+    return cv;
+}
+
+const nombrePieza = (p: Premio, g: Ganador, tipo: 'post' | 'historia') =>
+    `${p.titulo}${g.lugar > 1 && !p.varios ? ` (${g.lugar}º)` : ''} - ${g.nombre} (${tipo === 'post' ? '4x5' : '9x16'})`;
+
+async function descargarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia') {
+    const cv = await pintarPieza(p, g, d, tipo);
     cv.toBlob((b) => {
         if (!b) return;
         const a = document.createElement('a');
         a.href = URL.createObjectURL(b);
-        a.download = `${p.titulo}${lugar ? ` (${g.lugar}º)` : ''} - ${g.nombre} (${tipo === 'post' ? '4x5' : '9x16'}).png`;
+        a.download = `${nombrePieza(p, g, tipo)}.png`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 2000);
     }, 'image/png');
