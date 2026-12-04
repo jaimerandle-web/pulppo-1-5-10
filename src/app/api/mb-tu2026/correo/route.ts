@@ -30,6 +30,9 @@ async function acceso(company: string) {
     return { u, d };
 }
 
+/** alejandra@pulppo.com → «Alejandra» (sólo para el nombre visible del remitente) */
+const nombreDe = (e: string) => e.split('@')[0].split(/[._-]/)[0].replace(/^./, (c) => c.toUpperCase());
+
 const origen = (req: NextRequest) => process.env.PUBLIC_ORIGIN || req.nextUrl.origin;
 
 export async function GET(req: NextRequest) {
@@ -80,7 +83,11 @@ export async function POST(req: NextRequest) {
     }
     try {
         const r = await sendEmail({
-            to, replyTo: a.u.email, fromName: `${a.d.inmobiliaria} · Pulppo`,
+            to, replyTo: a.u.email,
+            // equipo Pulppo: sale de SU correo (Ale: «que salgan de mi mail»); master: a nombre de su inmobiliaria
+            ...(a.u.internal && /@pulppo\.com$/i.test(a.u.email)
+                ? { fromEmail: a.u.email, fromName: `${nombreDe(a.u.email)} · Pulppo` }
+                : { fromName: `${a.d.inmobiliaria} · Pulppo` }),
             subject: `${b.prueba ? '[PRUEBA] ' : ''}${asunto(x, a.d)}`,
             html: correoHtml(x, a.d, t, origen(req), piezas.length),
             attachments: piezas, categories: ['tu2026-reconocimientos', ...(b.prueba ? ['prueba'] : [])],

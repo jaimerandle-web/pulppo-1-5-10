@@ -40,10 +40,11 @@ export async function sendTestEmail({ to, subject, html }: SendArgs): Promise<{ 
 export interface Adjunto { filename: string; type: string; content: string /* base64 */ }
 
 /** Correo transaccional uno a uno (sin footer de baja): reconocimientos de «Tu 2026». */
-export async function sendEmail(a: { to: string; subject: string; html: string; replyTo?: string; fromName?: string; attachments?: Adjunto[]; categories?: string[] }):
+export async function sendEmail(a: { to: string; subject: string; html: string; replyTo?: string; fromName?: string; fromEmail?: string; attachments?: Adjunto[]; categories?: string[] }):
     Promise<{ ok: true; messageId: string | null }> {
     const key = process.env.SENDGRID_API_KEY;
-    const fromEmail = process.env.SENDGRID_FROM_EMAIL;
+    // pulppo.com está autenticado en SendGrid (em4924): cualquier @pulppo.com puede ir de remitente
+    const fromEmail = a.fromEmail && /@pulppo\.com$/i.test(a.fromEmail) ? a.fromEmail : process.env.SENDGRID_FROM_EMAIL;
     if (!key) throw new Error('Falta SENDGRID_API_KEY en el entorno');
     if (!fromEmail) throw new Error('Falta SENDGRID_FROM_EMAIL en el entorno');
     const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
