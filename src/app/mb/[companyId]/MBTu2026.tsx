@@ -11,6 +11,7 @@
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Diploma, Ganador, Metrica, NivelKey, Premio, Reconocimientos, TuAnio } from '@/lib/tu2026';
+import { datoRed } from '@/lib/tu2026Red';
 import { PresentacionKam } from './tu2026Presentacion';
 import { ensureFonts, loadImg } from '@/app/plus/rankingRender';
 import { diplomaPdfBase64 } from './tu2026Diploma';
@@ -848,7 +849,7 @@ export async function pintarPieza(p: Premio, g: Ganador, d: Reconocimientos, tip
     ctx.fillStyle = BLK; ctx.fillRect(0, 0, W, H);
     ctx.textAlign = 'center';
     const lugar = g.lugar > 1 && !p.varios;
-    const detalle = `${g.valorRed} ${g.detalleRed}`.trim();
+    const detalle = datoRed(p, g);
 
     ctx.font = `400 ${c.fT}px ${HEL}`;
     const lTit = partir(ctx, p.titulo, W - 160);

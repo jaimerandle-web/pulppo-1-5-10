@@ -708,7 +708,7 @@ export async function reconocimientos(companyId: string): Promise<Reconocimiento
             .map(([e, s], i) => persona(e, i + 1, money(s.cobrada), ops(s.ops.size), i ? '' : 'Mayor comisión', i ? '' : `cobrada de la inmobiliaria ${k}`)) });
     premios.push({ key: 'captacion', ...PREMIO_TXT.captacion,
         podio: top3(mios.filter(([, s]) => s.firmadas > 0).sort((a, b) => b[1].firmadas - a[1].firmadas || b[1].exclusivas - a[1].exclusivas))
-            .map(([e, s], i) => persona(e, i + 1, `${s.firmadas} ${s.firmadas === 1 ? 'exclusiva firmada' : 'exclusivas firmadas'}`, `de ${s.exclusivas} exclusivas`)) });
+            .map(([e, s], i) => persona(e, i + 1, `${s.firmadas} ${s.firmadas === 1 ? 'exclusiva firmada' : 'exclusivas firmadas'}`, `de ${s.exclusivas} exclusivas`, '', '')) });
     premios.push({ key: 'relampago', ...PREMIO_TXT.relampago,
         podio: top3(mios.filter(([, s]) => s.resp.length >= 20).map(([e, s]) => [e, median(s.resp)!, s.resp.length] as const).sort((a, b) => a[1] - b[1]))
             .map(([e, m, n], i) => persona(e, i + 1, fmtVal(m, 'min'), `${n} leads respondidos`, fmtVal(m, 'min'), 'para contestar a sus clientes')) });

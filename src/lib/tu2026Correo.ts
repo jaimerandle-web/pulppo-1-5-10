@@ -6,6 +6,7 @@
 // - El contenido sale del servidor (la foto fija); del cliente sólo llegan la firma, el mensaje del nivel y las
 //   piezas para redes ya dibujadas (el canvas vive en el navegador).
 import type { Diploma, Ganador, NivelKey, Premio, Reconocimientos } from './tu2026';
+import { datoRed } from './tu2026Red';
 import { getDb } from './data';
 
 export interface Destino { to: string; personal: boolean }
@@ -57,7 +58,7 @@ export function correoHtml(x: Persona, d: Reconocimientos, t: TextosCorreo, orig
         const lugar = !p.varios && p.podio.length > 1 ? LUGAR[g.lugar] ?? '' : '';
         // 2º y 3º: el «por qué» del premio es del primer lugar («quien más…»); a ellos se les dice su lugar
         const porque = !p.varios && g.lugar > 1 ? `Quedaste en ${(LUGAR[g.lugar] ?? '').toLowerCase()} del equipo en este premio.` : p.porque;
-        const dato = `${g.valorRed} ${g.detalleRed}`.trim();
+        const dato = datoRed(p, g);
         return `<tr><td style="padding:0 0 12px 0;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F3F3F3;">
             <tr><td style="padding:20px 22px;">
