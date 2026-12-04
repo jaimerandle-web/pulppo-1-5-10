@@ -25,6 +25,16 @@ export async function destinos(emails: string[]): Promise<Record<string, Destino
     return out;
 }
 
+/** El buzón que de verdad lee quien está logueado (master: su correo personal si lo tiene; equipo Pulppo: el suyo). */
+export async function buzonDe(email: string): Promise<string> {
+    if (/@pulppo\.com$/i.test(email) === false) return email;
+    const db = await getDb();
+    const a = await db.collection('agents').findOne({ $or: [{ email }, { 'personal.email': email }], status: 'active' },
+        { projection: { 'personal.email': 1 }, collation: { locale: 'en', strength: 2 } });
+    const p = String((a?.personal as { email?: string } | undefined)?.email ?? '').trim().toLowerCase();
+    return /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(p) ? p : email;
+}
+
 export interface Persona { email: string; first: string; nombre: string; premios: { p: Premio; g: Ganador }[]; diploma: Diploma | null }
 
 /** Todos los que reciben correo: el equipo activo (diploma) y quien esté en un podio. */

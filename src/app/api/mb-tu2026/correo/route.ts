@@ -12,7 +12,7 @@ import { verTu2026, correoTu2026 } from '@/lib/tu2026Piloto';
 import { deFoto } from '@/lib/tu2026Foto';
 import { reconocimientos, type Reconocimientos } from '@/lib/tu2026';
 import { reconocimientosDemo } from '@/lib/tu2026Demo';
-import { asunto, correoHtml, destinos, personas, type TextosCorreo } from '@/lib/tu2026Correo';
+import { asunto, buzonDe, correoHtml, destinos, personas, type TextosCorreo } from '@/lib/tu2026Correo';
 import { sendEmail, type Adjunto } from '@/lib/sendgrid';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,9 @@ async function acceso(company: string) {
     const d = (deFoto(company, 'reconocimientos') as Reconocimientos | null)
         ?? (company === 'demo' ? reconocimientosDemo() : await reconocimientos(company));
     if (!d) return { error: NextResponse.json({ error: 'Sin reconocimientos para esta inmobiliaria' }, { status: 404 }) };
-    return { u, d };
+    // a dónde le llega la prueba y las respuestas: equipo Pulppo = su correo; master = su correo personal
+    const yo = u.internal ? u.email : await buzonDe(u.email);
+    return { u, d, yo };
 }
 
 /** alejandra@pulppo.com → «Alejandra» (sólo para el nombre visible del remitente) */
@@ -52,7 +54,7 @@ export async function GET(req: NextRequest) {
     const dest = company === 'demo'
         ? Object.fromEntries(ps.map((p) => [p.email, { to: p.email, personal: false }]))
         : await destinos(ps.map((p) => p.email));
-    return NextResponse.json({ yo: a.u.email, destinos: dest });
+    return NextResponse.json({ yo: a.yo, destinos: dest });
 }
 
 interface Body { company?: string; email?: string; prueba?: boolean; textos?: Partial<TextosCorreo>; piezas?: { nombre?: string; base64?: string; tipo?: string }[] }
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
     if (!x) return NextResponse.json({ error: 'Ese broker no está en los reconocimientos de esta inmobiliaria' }, { status: 404 });
     if (company === 'demo' && !b.prueba) return NextResponse.json({ error: 'La demo sólo manda pruebas' }, { status: 400 });
 
-    const to = b.prueba ? a.u.email : (await destinos([x.email]))[x.email].to;
+    const to = b.prueba ? a.yo : (await destinos([x.email]))[x.email].to;
     const t: TextosCorreo = {
         firma: String(b.textos?.firma ?? '').slice(0, 120),
         cargo: String(b.textos?.cargo ?? '').slice(0, 120),
@@ -84,7 +86,7 @@ export async function POST(req: NextRequest) {
     }
     try {
         const r = await sendEmail({
-            to, replyTo: a.u.email,
+            to, replyTo: a.yo,
             // equipo Pulppo: sale de SU correo (Ale: «que salgan de mi mail»); master: a nombre de su inmobiliaria
             ...(a.u.internal && /@pulppo\.com$/i.test(a.u.email)
                 ? { fromEmail: a.u.email, fromName: `${nombreDe(a.u.email)} · Pulppo` }

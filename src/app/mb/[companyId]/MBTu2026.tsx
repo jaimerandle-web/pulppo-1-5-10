@@ -681,7 +681,7 @@ function EnviarCorreos({ companyId, d, f }: { companyId: string; d: Reconocimien
                 </select>
                 {xPrueba && <a href={verUrl(xPrueba)} target="_blank" rel="noreferrer" style={{ ...link }}>Ver el correo</a>}
                 <button disabled={!xPrueba || !dest || ocupado} onClick={() => xPrueba && enviar(xPrueba, true)} style={btn(!!xPrueba && !!dest && !ocupado)}>
-                    Mandármelo a mí{dest ? ` (${dest.yo})` : ''}
+                    Mandarme una prueba{dest ? ` a ${dest.yo}` : ''}
                 </button>
                 {xPrueba && estado[xPrueba.email] && <span style={{ fontSize: 12, color: estado[xPrueba.email].startsWith('Error') ? RED : SEA }}>{estado[xPrueba.email]}</span>}
             </div>
