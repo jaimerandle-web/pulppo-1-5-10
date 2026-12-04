@@ -28,6 +28,8 @@ export const CANALES: Array<[string, string]> = [
     // Monopolio y TuPortalOnline caían en «otros» (Ale, 25-nov-2026: «todas las fuentes, no sólo las pagadas»).
     // Jun–nov 2026: Monopolio 453 leads, TuPortalOnline 63.
     ['Monopolio', 'monopolio'], ['TuPortalOnline', 'tuportal'],
+    // Lamudi fue portal pagado hasta inicios de 2026 (2024: 7.5K leads, 2025: 12.3K) y caía en «otros» (dic-2026).
+    ['Lamudi', 'lamudi'],
 ];
 /** Canales sin factura (propios o integraciones gratis): su ROI en blanco no es un faltante. */
 export const SIN_COSTO = new Set(['whatsapp', 'pulppo', 'tokko', 'telefono', 'sitio']);
@@ -74,8 +76,9 @@ const SRC_REGEX: Record<string, string> = {
     sitio: '^(sitio web|website)$',
     monopolio: 'monopolio',
     tuportal: 'tuportal',
+    lamudi: 'lamudi',
 };
-const ORDEN = ['i24', 'meli', 'easybroker', 'propiedades', 'cyt', 'facebook', 'whatsapp', 'pulppo', 'tokko', 'telefono', 'doorvel', 'sitio', 'monopolio', 'tuportal'];
+const ORDEN = ['i24', 'meli', 'easybroker', 'propiedades', 'cyt', 'facebook', 'whatsapp', 'pulppo', 'tokko', 'telefono', 'doorvel', 'sitio', 'monopolio', 'tuportal', 'lamudi'];
 const COMP: Record<string, RegExp> = Object.fromEntries(
     Object.entries(SRC_REGEX).map(([k, v]) => [k, new RegExp(v, 'i')]));
 

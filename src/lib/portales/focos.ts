@@ -31,6 +31,7 @@ export const PORTALES: PortalDef[] = [
     { key: 'doorvel', nombre: 'Doorvel', canales: ['doorvel'], fuentes: ['Doorvel'], color: '#6C8A3A', pagado: true },
     { key: 'monopolio', nombre: 'Monopolio', canales: ['monopolio'], fuentes: ['Monopolio'], color: '#8A4F7D' },
     { key: 'tuportal', nombre: 'TuPortalOnline', canales: ['tuportal'], fuentes: ['TuPortalOnline'], color: '#B08A5A' },
+    { key: 'lamudi', nombre: 'Lamudi', canales: ['lamudi'], fuentes: ['Lamudi'], color: '#7A8B99' },
     { key: 'tokko', nombre: 'Tokko', canales: ['tokko'], fuentes: ['Tokko'], color: '#7A5C3E' },
     { key: 'whatsapp', nombre: 'WhatsApp directo', canales: ['whatsapp'], fuentes: ['WhatsApp'], color: '#529999' },
     { key: 'pulppo', nombre: 'Pulppo (sitio y app)', canales: ['pulppo'], fuentes: ['Pulppo'], color: '#E0A800' },

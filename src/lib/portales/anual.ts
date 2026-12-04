@@ -193,7 +193,7 @@ async function calcularMes(mes: string): Promise<MesCubo> {
 export async function mesCubo(mes: string, fresco = false): Promise<MesCubo> {
     if (fresco) return calcularMes(mes);
     const enCurso = mes >= mesActual();
-    return unstable_cache(() => calcularMes(mes), ['portales-anual-mes-v3', mes], { revalidate: enCurso ? 1800 : 43200, tags: ['portales-anual'] })();
+    return unstable_cache(() => calcularMes(mes), ['portales-anual-mes-v4', mes], { revalidate: enCurso ? 1800 : 43200, tags: ['portales-anual'] })();
 }
 
 // ── inventario publicado en Pulppo por mes ────────────────────────────────────────────────────────
