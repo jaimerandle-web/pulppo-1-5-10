@@ -13,6 +13,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Diploma, Ganador, Metrica, NivelKey, Premio, Reconocimientos, TuAnio } from '@/lib/tu2026';
 import { PresentacionKam } from './tu2026Presentacion';
 import { ensureFonts, loadImg } from '@/app/plus/rankingRender';
+import { diplomaPdfBase64 } from './tu2026Diploma';
 
 const BLK = '#212322', YEL = '#F6BE00', LINE = '#D0D3D4', LGT = '#F3F3F3', SEA = '#529999', RED = '#A52003';
 const MUTED = 'rgba(33,35,34,.6)', FAINT = 'rgba(33,35,34,.35)';
@@ -578,12 +579,29 @@ function personasCorreo(d: Reconocimientos): PersonaCorreo[] {
 const mensajeDe = (x: PersonaCorreo, f: Firmas) =>
     !x.diploma ? f.cierre : sinActividad(x.diploma) ? f.msgBienvenida : f[NIVEL[x.diploma.nivel].msg];
 
-/** Post + historia de cada premio (máx. 3 premios), en JPEG para que el correo no pese de más. */
-async function piezasCorreo(x: PersonaCorreo, d: Reconocimientos) {
-    const out: { nombre: string; base64: string }[] = [];
+const hechosDe = (x: Diploma) => {
+    const pl = (n: number, s: string, p: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? s : p}`;
+    return [
+        x.cierres ? pl(x.cierres, 'operación cerrada', 'operaciones cerradas') : '',
+        x.visitas ? pl(x.visitas, 'visita', 'visitas') : '',
+        x.captaciones ? pl(x.captaciones, 'propiedad captada', 'propiedades captadas') : '',
+        x.exclusivas ? pl(x.exclusivas, 'exclusiva', 'exclusivas') : '',
+    ].filter(Boolean);
+};
+
+/** Adjuntos: el diploma (PDF) y post + historia de cada premio (máx. 3 premios, JPEG para no pesar de más). */
+async function piezasCorreo(x: PersonaCorreo, d: Reconocimientos, f: Firmas) {
+    const out: { nombre: string; base64: string; tipo: 'pdf' | 'jpg' }[] = [];
+    if (x.diploma) {
+        const dp = x.diploma, nv = NIVEL[dp.nivel], hechos = hechosDe(dp);
+        out.push({ nombre: `Diploma ${d.año} - ${dp.nombre}`, tipo: 'pdf', base64: await diplomaPdfBase64({
+            nombre: dp.nombre, año: d.año, inmobiliaria: d.inmobiliaria, logo: d.logo, nivelLabel: nv.label, nivelImg: nv.img, subio: dp.subio,
+            texto: hechos.length ? f[nv.msg] : f.msgBienvenida, hechos, lugarFecha: f.lugarFecha, firma: f.dueno, cargo: `${f.duenoCargo} · ${d.inmobiliaria}`,
+        }) });
+    }
     for (const { p, g } of x.premios.slice(0, 3)) for (const tipo of ['post', 'historia'] as const) {
         const cv = await pintarPieza(p, g, d, tipo);
-        out.push({ nombre: nombrePieza(p, g, tipo), base64: cv.toDataURL('image/jpeg', 0.86).split(',')[1] });
+        out.push({ nombre: nombrePieza(p, g, tipo), tipo: 'jpg', base64: cv.toDataURL('image/jpeg', 0.86).split(',')[1] });
     }
     return out;
 }
@@ -616,7 +634,7 @@ function EnviarCorreos({ companyId, d, f }: { companyId: string; d: Reconocimien
     const enviar = async (x: PersonaCorreo, esPrueba: boolean) => {
         setEstado((s) => ({ ...s, [x.email]: 'Preparando…' }));
         try {
-            const piezas = await piezasCorreo(x, d);
+            const piezas = await piezasCorreo(x, d, f);
             setEstado((s) => ({ ...s, [x.email]: 'Enviando…' }));
             const r = await fetch('/api/mb-tu2026/correo', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ company: companyId, email: x.email, prueba: esPrueba, textos: textos(x), piezas }) });
@@ -649,7 +667,7 @@ function EnviarCorreos({ companyId, d, f }: { companyId: string; d: Reconocimien
             <div style={{ fontFamily: serif, fontSize: 26, lineHeight: 1.15 }}>Mandar por correo a cada broker</div>
             <div style={{ fontSize: 13, color: MUTED, marginTop: 4, marginBottom: 6, maxWidth: 760 }}>
                 Cada quien recibe UN correo con sus reconocimientos (sin montos), su año en números, su nivel con el mensaje de su
-                diploma y la firma de «Firmas y textos». Quien ganó algo lleva adjuntos su post y su historia. Llega a su correo
+                diploma y la firma de «Firmas y textos». Lleva adjunto su diploma en PDF y, si ganó algo, su post y su historia. Llega a su correo
                 personal del perfil; si no tiene, a su correo de Pulppo. Si te contestan, la respuesta te llega a ti.
             </div>
             <div style={{ fontSize: 11, color: MUTED, marginBottom: 14 }}>Sólo lo ve el equipo Pulppo mientras lo probamos.</div>
@@ -735,13 +753,7 @@ ${g.badge ? `<img class="badge-asc" src="${o}${NIVEL[g.badge].img}" alt="${esc(N
 function diplomaHtml(x: Diploma, d: Reconocimientos, f: Firmas): string {
     const o = window.location.origin;
     const nv = NIVEL[x.nivel];
-    const pl = (n: number, s: string, p: string) => `${n.toLocaleString('es-MX')} ${n === 1 ? s : p}`;
-    const hechos = [
-        x.cierres ? pl(x.cierres, 'operación cerrada', 'operaciones cerradas') : '',
-        x.visitas ? pl(x.visitas, 'visita', 'visitas') : '',
-        x.captaciones ? pl(x.captaciones, 'propiedad captada', 'propiedades captadas') : '',
-        x.exclusivas ? pl(x.exclusivas, 'exclusiva', 'exclusivas') : '',
-    ].filter(Boolean);
+    const hechos = hechosDe(x);
     // sin actividad en el año (recién llegados): diploma de bienvenida, sin cifras ni ceros
     const texto = hechos.length ? f[nv.msg] : f.msgBienvenida;
     return `<div class="hoja diploma">
@@ -825,7 +837,7 @@ const PIEZA = {
     post: { eyeY: 110, R: 180, aro: 10, cy: 437, gapTit: 41, fT: 92, lT: 100, gapNom: 43, fN: 45, lN: 54, wN: 760, gapLin: 69, lin: 66, gapDet: 31, fD: 30, lD: 36, wD: 504, pie: 1200 },
     historia: { eyeY: 197, R: 211, aro: 12, cy: 646, gapTit: 49, fT: 108, lT: 118, gapNom: 49, fN: 53, lN: 64, wN: 892, gapLin: 81, lin: 78, gapDet: 41, fD: 37, lD: 44, wD: 592, pie: 1670 },
 };
-async function pintarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia'): Promise<HTMLCanvasElement> {
+export async function pintarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia'): Promise<HTMLCanvasElement> {
     await ensureFonts();
     await document.fonts.load('700 40px "Nunito Sans"');
     const W = 1080, H = tipo === 'post' ? 1350 : 1920, c = PIEZA[tipo];
@@ -916,7 +928,7 @@ async function pintarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'pos
     return cv;
 }
 
-const nombrePieza = (p: Premio, g: Ganador, tipo: 'post' | 'historia') =>
+export const nombrePieza = (p: Premio, g: Ganador, tipo: 'post' | 'historia') =>
     `${p.titulo}${g.lugar > 1 && !p.varios ? ` (${g.lugar}º)` : ''} - ${g.nombre} (${tipo === 'post' ? '4x5' : '9x16'})`;
 
 async function descargarPieza(p: Premio, g: Ganador, d: Reconocimientos, tipo: 'post' | 'historia') {

@@ -48,7 +48,7 @@ export function asunto(x: Persona, d: Reconocimientos): string {
         : `${x.first}, tu diploma ${d.año} de ${d.inmobiliaria}`;
 }
 
-export function correoHtml(x: Persona, d: Reconocimientos, t: TextosCorreo, origen: string, piezas: number): string {
+export function correoHtml(x: Persona, d: Reconocimientos, t: TextosCorreo, origen: string, adj: { diploma: boolean; redes: number }): string {
     const dip = x.diploma;
     const nums = dip ? ([['Cierres', dip.cierres], ['Visitas', dip.visitas], ['Captaciones', dip.captaciones], ['Exclusivas', dip.exclusivas]] as const) : [];
     const conNums = nums.some(([, v]) => v > 0);
@@ -110,9 +110,9 @@ export function correoHtml(x: Persona, d: Reconocimientos, t: TextosCorreo, orig
     <div style="font-family:${SERIF};font-size:22px;color:#212322;">${esc(t.firma || d.inmobiliaria)}</div>
     <div style="font-family:${SANS};font-size:13px;color:rgba(33,35,34,.6);margin-top:2px;">${esc([t.cargo, d.inmobiliaria].filter(Boolean).join(' · '))}</div>
   </td></tr>
-  ${piezas ? `<tr><td class="px" style="padding:18px 36px 6px 36px;">
+  ${adj.diploma || adj.redes ? `<tr><td class="px" style="padding:18px 36px 6px 36px;">
     <div style="font-family:${SANS};font-size:13px;line-height:1.5;color:#212322;background:#F3F3F3;padding:14px 16px;">
-      <b>Te adjuntamos ${piezas === 1 ? 'tu pieza' : 'tus piezas'} para redes</b> (post y historia, sin montos) para que lo compartas.
+      <b>Te adjuntamos ${[adj.diploma ? 'tu diploma (PDF)' : '', adj.redes ? 'tus piezas para redes (post e historia, sin montos)' : ''].filter(Boolean).join(' y ')}</b>${adj.redes ? ' para que lo compartas.' : '.'}
     </div></td></tr>` : ''}
   <tr><td class="px" style="padding:26px 36px 30px 36px;">
     <div style="border-top:1px solid #D0D3D4;padding-top:14px;font-family:${SANS};font-size:12px;line-height:1.5;color:rgba(33,35,34,.6);">

@@ -58,7 +58,8 @@ export async function sendEmail(a: { to: string; subject: string; html: string; 
             content: [{ type: 'text/html', value: a.html }],
             ...(a.attachments?.length ? { attachments: a.attachments.map((x) => ({ ...x, disposition: 'attachment' })) } : {}),
             categories: a.categories ?? [],
-            tracking_settings: { click_tracking: { enable: false }, open_tracking: { enable: true } },
+            // sin el pie de baja en inglés que la cuenta agrega sola: es un correo uno a uno, no una campaña
+            tracking_settings: { click_tracking: { enable: false }, open_tracking: { enable: true }, subscription_tracking: { enable: false } },
             mail_settings: { sandbox_mode: { enable: process.env.SENDGRID_SANDBOX === '1' } },
         }),
     });

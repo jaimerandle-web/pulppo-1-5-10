@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
         if (!x) return NextResponse.json({ error: 'Ese broker no está en los reconocimientos' }, { status: 404 });
         const sp = req.nextUrl.searchParams;
         const t: TextosCorreo = { firma: sp.get('firma') || a.d.masters[0] || '', cargo: sp.get('cargo') || 'Master Broker', mensaje: sp.get('mensaje') || '' };
-        return new NextResponse(correoHtml(x, a.d, t, origen(req), x.premios.length ? 2 : 0), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+        return new NextResponse(correoHtml(x, a.d, t, origen(req), { diploma: !!x.diploma, redes: x.premios.length ? 2 : 0 }), { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     }
     // la demo inventa a sus brokers: no se busca a nadie en Mongo
     const dest = company === 'demo'
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ yo: a.u.email, destinos: dest });
 }
 
-interface Body { company?: string; email?: string; prueba?: boolean; textos?: Partial<TextosCorreo>; piezas?: { nombre?: string; base64?: string }[] }
+interface Body { company?: string; email?: string; prueba?: boolean; textos?: Partial<TextosCorreo>; piezas?: { nombre?: string; base64?: string; tipo?: string }[] }
 
 export async function POST(req: NextRequest) {
     let b: Body;
@@ -73,13 +73,14 @@ export async function POST(req: NextRequest) {
         cargo: String(b.textos?.cargo ?? '').slice(0, 120),
         mensaje: String(b.textos?.mensaje ?? '').slice(0, 1200),
     };
-    // piezas para redes dibujadas en el navegador: JPEG, máx. 6 y 900 KB cada una
+    // adjuntos dibujados en el navegador: diploma (PDF) + piezas para redes (JPEG); máx. 7 y ~1.1 MB cada uno
     const piezas: Adjunto[] = [];
-    for (const p of (b.piezas ?? []).slice(0, 6)) {
+    for (const p of (b.piezas ?? []).slice(0, 7)) {
         const c = String(p.base64 ?? '');
-        if (!c || c.length > 1_200_000 || !/^[A-Za-z0-9+/=]+$/.test(c)) continue;
+        if (!c || c.length > 1_500_000 || !/^[A-Za-z0-9+/=]+$/.test(c)) continue;
+        const pdf = p.tipo === 'pdf';
         const nombre = String(p.nombre ?? 'pieza').replace(/[^\p{L}\p{N} ()º.,-]/gu, '').slice(0, 120) || 'pieza';
-        piezas.push({ filename: `${nombre}.jpg`, type: 'image/jpeg', content: c });
+        piezas.push({ filename: `${nombre}.${pdf ? 'pdf' : 'jpg'}`, type: pdf ? 'application/pdf' : 'image/jpeg', content: c });
     }
     try {
         const r = await sendEmail({
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest) {
                 ? { fromEmail: a.u.email, fromName: `${nombreDe(a.u.email)} · Pulppo` }
                 : { fromName: `${a.d.inmobiliaria} · Pulppo` }),
             subject: `${b.prueba ? '[PRUEBA] ' : ''}${asunto(x, a.d)}`,
-            html: correoHtml(x, a.d, t, origen(req), piezas.length),
+            html: correoHtml(x, a.d, t, origen(req), { diploma: piezas.some((p) => p.type === 'application/pdf'), redes: piezas.filter((p) => p.type === 'image/jpeg').length }),
             attachments: piezas, categories: ['tu2026-reconocimientos', ...(b.prueba ? ['prueba'] : [])],
         });
         console.log('[tu2026-correo]', JSON.stringify({ por: a.u.email, company, broker: x.email, to, prueba: !!b.prueba, piezas: piezas.length, id: r.messageId }));
