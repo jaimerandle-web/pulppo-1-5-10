@@ -718,7 +718,7 @@ export async function reconocimientos(companyId: string): Promise<Reconocimiento
     premios.push({ key: 'conversion', ...PREMIO_TXT.conversion,
         podio: top3(mios.filter(([, s]) => s.contactos.size >= 40 && s.cierres.size > 0)
             .sort((a, b) => b[1].cierres.size / b[1].contactos.size - a[1].cierres.size / a[1].contactos.size || b[1].cierres.size - a[1].cierres.size))
-            .map(([e, s], i) => persona(e, i + 1, fmtVal(s.cierres.size / s.contactos.size, 'pct'), `${s.cierres.size} de ${s.contactos.size} personas`, `${s.cierres.size} de ${s.contactos.size}`, 'personas que le escribieron cerraron')) });
+            .map(([e, s], i) => persona(e, i + 1, fmtVal(s.cierres.size / s.contactos.size, 'pct'), `${s.cierres.size} de ${s.contactos.size} personas`, fmtVal(s.cierres.size / s.contactos.size, 'pct'), 'de las personas que le escribieron cerraron')) });
 
     const ventas = (r.ventas.get(k) ?? []).filter((v) => v.e && !bajas.has(v.e));
     premios.push({ key: 'ventaMayor', ...PREMIO_TXT.ventaMayor,
