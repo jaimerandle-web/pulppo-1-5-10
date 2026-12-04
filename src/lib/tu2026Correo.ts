@@ -58,7 +58,8 @@ export function correoHtml(x: Persona, d: Reconocimientos, t: TextosCorreo, orig
         const lugar = !p.varios && p.podio.length > 1 ? LUGAR[g.lugar] ?? '' : '';
         // 2º y 3º: el «por qué» del premio es del primer lugar («quien más…»); a ellos se les dice su lugar
         const porque = !p.varios && g.lugar > 1 ? `Quedaste en ${(LUGAR[g.lugar] ?? '').toLowerCase()} del equipo en este premio.` : p.porque;
-        const dato = datoRed(p, g);
+        // el correo le habla de tú: «…que te escribieron», no «…que le escribieron» (eso es de la pieza para redes)
+        const dato = datoRed(p, g).replace('que le escribieron', 'que te escribieron');
         return `<tr><td style="padding:0 0 12px 0;">
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#F3F3F3;">
             <tr><td style="padding:20px 22px;">
