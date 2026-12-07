@@ -190,9 +190,44 @@ def normaliza_logos(page, W):
             nuevos.append({'type': 'figure', 'subType': 'circle', 'name': f"num{e['name'][-1]}", 'visible': False,
                            'x': cx - r, 'y': cyc - r, 'width': 2 * r, 'height': 2 * r,
                            'fill': 'rgba(%d,%d,%d,1)' % bgc, 'opacity': 1})
+        nuevos += tapa_top(im, kx, ky, W)
         i = els.index(fondo) + 1
         els[i:i] = nuevos
     page['children'] = els
+
+
+def tapa_top(im, kx, ky, W):
+    """El «TOP 5» viene dibujado en el fondo. Si el top sale con menos lugares (p. ej. sólo 4 de
+    onboarding), la app enciende topTapa (parche del color de la barra encima del texto) y
+    topTxt («TOP 4», misma letra) — ver fillTemplate en rankingRender.ts."""
+    d = lambda a, b: sum(abs(x - y) for x, y in zip(a, b))
+    g = lambda x, y: im.getpixel((min(im.width - 1, int(x * kx)), min(im.height - 1, int(y * ky))))
+    xm, ym = (400, 150) if W * 1.5 > im.height / ky else (700, 370)   # dentro de la barra, a la derecha del texto
+    bar = g(xm, ym)
+    top = ym
+    while d(g(xm, top - 1), bar) < 20:
+        top -= 1
+    bot = ym
+    while d(g(xm, bot + 1), bar) < 20:
+        bot += 1
+    left = xm
+    while d(g(left - 1, top + 2), bar) < 20:
+        left -= 1
+    pts = [(x, y) for y in range(top + 2, bot - 1) for x in range(left + 2, xm) if d(g(x, y), bar) > 150]
+    if not pts:
+        return []
+    x1, y1 = min(p[0] for p in pts), min(p[1] for p in pts)
+    x2, y2 = max(p[0] for p in pts), max(p[1] for p in pts)
+    tinta = min((g(x, y) for x, y in pts), key=lambda c: d(c, bar) * -1)   # el pixel más lejano a la barra
+    fs = round((x2 - x1) / 2.68)   # Heldane: «TOP 5» mide ≈ 2.68 em de ancho
+    cy = (y1 + y2) / 2
+    return [
+        {'type': 'figure', 'subType': 'rect', 'name': 'topTapa', 'visible': False, 'opacity': 1,
+         'x': x1 - 6, 'y': y1 - 6, 'width': x2 - x1 + 40, 'height': y2 - y1 + 12, 'fill': 'rgba(%d,%d,%d,1)' % bar},
+        {'type': 'text', 'name': 'topTxt', 'visible': False, 'opacity': 1, 'text': 'TOP 5',
+         'x': x1, 'y': cy - fs / 2, 'width': (x2 - x1) * 2, 'height': fs, 'fontSize': fs, 'lineHeight': 1,
+         'fontFamily': 'HeldaneTextRegular', 'fill': 'rgba(%d,%d,%d,1)' % tinta, 'align': 'left', 'verticalAlign': 'top'},
+    ]
 
 
 def externaliza(o):
@@ -233,7 +268,7 @@ for fmt, tipos in ORDEN.items():
                     e['name'] = 'mes'
             page['children'] = els
         # elementos invisibles fuera (p. ej. la imagen de referencia oculta del post)
-        page['children'] = [e for e in page['children'] if e.get('visible', True) or re.match(r'^num\d$', e.get('name', ''))]
+        page['children'] = [e for e in page['children'] if e.get('visible', True) or re.match(r'^(num\d|topTapa|topTxt)$', e.get('name', ''))]
     externaliza(d)
     d.pop('audios', None)
     json.dump(d, open(os.path.join(OUT, f'{fmt}.json'), 'w'), ensure_ascii=False)

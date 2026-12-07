@@ -2,7 +2,9 @@
 // Toda tabla por inmobiliaria va en ESTE orden, nunca alfabético: Ale pega las tablas en su Excel
 // de trabajo, que ya tiene este orden fijo. Las que no estén aquí van al final, marcadas.
 // Columnas: nombre · KAM · ¿se quedan? · tier. Si cambia la lista allá, se re-copia aquí.
-export interface InmoCanon { nombre: string; kam: string; seQueda: boolean; tier: string }
+// `dadaDeBaja`: ya NO es cliente (se fue de Pulppo). Sigue en la lista para que las tablas históricas
+// conserven su lugar, pero sale de Plus (ranking del mes, imágenes, premios y ascensos).
+export interface InmoCanon { nombre: string; kam: string; seQueda: boolean; tier: string; dadaDeBaja?: boolean }
 export const ORDEN_INMOBILIARIAS: InmoCanon[] = [
     { nombre: "Diamond House", kam: "Sofia", seQueda: true, tier: "TOP" },
     { nombre: "Andina Real Estate", kam: "Laura", seQueda: true, tier: "TOP" },
@@ -75,7 +77,7 @@ export const ORDEN_INMOBILIARIAS: InmoCanon[] = [
     { nombre: "Green Properties", kam: "Karen", seQueda: true, tier: "BOTTOM" },
     { nombre: "Vive Chic Real Estate", kam: "Karen", seQueda: true, tier: "BOTTOM" },
     { nombre: "GLOMAD", kam: "Laura", seQueda: true, tier: "BOTTOM" },
-    { nombre: "HS Real Estate", kam: "Sofia", seQueda: true, tier: "BOTTOM" },
+    { nombre: "HS Real Estate", kam: "Sofia", seQueda: false, tier: "BOTTOM", dadaDeBaja: true },   // baja dic-2026
     { nombre: "SS Propiedades", kam: "Karen", seQueda: true, tier: "BOTTOM" },
     { nombre: "5a Avenida Real Estate", kam: "Laura", seQueda: true, tier: "BOTTOM" },
     { nombre: "Kaax Real Estate", kam: "Laura", seQueda: true, tier: "BOTTOM" },
@@ -131,3 +133,9 @@ export const ALIAS_IDS: Record<string, string[]> = {
 };
 /** De la lista, sin cuenta identificable en Pulppo. */
 export const SIN_CUENTA = new Set<string>();
+
+const CLIENTES_VIGENTES = new Set(ORDEN_INMOBILIARIAS.filter((x) => !x.dadaDeBaja)
+    .flatMap((x) => [x.nombre, ...(ALIAS_INMO[x.nombre] ?? [])]).map(normInmo));
+/** ¿Es cliente hoy? = está en la lista canónica y no está dada de baja. `companies.status` en Mongo
+ *  NO sirve para esto (HS Real Estate y Círculo siguen 'active' después de irse). */
+export const esClienteVigente = (nombre: string | null | undefined) => CLIENTES_VIGENTES.has(normInmo(nombre));

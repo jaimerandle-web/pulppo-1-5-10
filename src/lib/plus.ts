@@ -18,6 +18,7 @@
 // y regexear 'habi' mata inmobiliarias reales tipo Habitat/Habitare/Habix).
 import { type Document } from 'mongodb';
 import { getDb } from './data';
+import { esClienteVigente } from './portales/ordenInmobiliarias';
 
 export const LEVELS = ['standard', 'professional', 'elite'] as const;
 export type Level = (typeof LEVELS)[number];
@@ -64,6 +65,8 @@ export interface AgentMaps {
     /** [nombre(s), apellido(s)] por separado: las imágenes del ranking los parten en dos renglones. */
     parts: Map<string, [string, string]>;
     company: Map<string, string | null>;
+    /** Asesores con la cuenta `inactive` (ya no están): fuera del ranking y de los nuevos élite. */
+    inactivos: Set<string>;
     hist: Map<string, [Date, Level][]>;
     pulppo: Set<string>;
 }
@@ -72,15 +75,16 @@ export async function agentMaps(): Promise<AgentMaps> {
     const db = await getDb();
     const m: AgentMaps = {
         level: new Map(), photo: new Map(), uidEmail: new Map(), name: new Map(), parts: new Map(),
-        company: new Map(), hist: new Map(), pulppo: new Set(),
+        company: new Map(), inactivos: new Set(), hist: new Map(), pulppo: new Set(),
     };
     const cur = db.collection('agents').find({}, {
-        projection: { email: 1, uid: 1, level: 1, firstName: 1, lastName: 1, company: 1, levelHistory: 1, profilePicture: 1 },
+        projection: { email: 1, uid: 1, level: 1, status: 1, firstName: 1, lastName: 1, company: 1, levelHistory: 1, profilePicture: 1 },
     });
     for await (const a of cur) {
         const e = a.email as string | undefined;
         if (!e) continue;
         m.level.set(e, (a.level as string) ?? null);
+        if (a.status === 'inactive') m.inactivos.add(e);
         // 85% de los agents tienen profilePicture; el resto cae a las iniciales en la UI.
         m.photo.set(e, (a.profilePicture as string) ?? null);
         m.pulppo.add(e);
@@ -98,17 +102,23 @@ export async function agentMaps(): Promise<AgentMaps> {
     return m;
 }
 
-export interface CompanyMeta { integ: Date | null; tuhabi: boolean; logo: string | null }
+/** ¿El asesor cuenta en Plus hoy? No si su cuenta está inactiva o si su inmobiliaria ya no es
+ *  cliente (dada de baja o fuera de la lista canónica de las 102). */
+export const asesorVigente = (am: AgentMaps, e: string) => !am.inactivos.has(e) && esClienteVigente(am.company.get(e));
+
+export interface CompanyMeta { integ: Date | null; tuhabi: boolean; logo: string | null; baja: boolean }
 
 export async function companyMetaMap(): Promise<Map<string, CompanyMeta>> {
     const db = await getDb();
     const out = new Map<string, CompanyMeta>();
-    const cur = db.collection('companies').find({}, { projection: { integratedAt: 1, 'domain.host': 1, 'logo.default': 1 } });
+    const cur = db.collection('companies').find({}, { projection: { name: 1, integratedAt: 1, 'domain.host': 1, 'logo.default': 1 } });
     for await (const c of cur) {
         const host = String(((c.domain as Document) ?? {}).host ?? '');
         out.set(String(c._id), {
             integ: isDate(c.integratedAt) ? (c.integratedAt as Date) : null,
             tuhabi: host.toLowerCase().includes('tuhabi'),
+            // Ya no es cliente → no sale en el ranking y sube la que sigue (HS Real Estate, dic-2026).
+            baja: !esClienteVigente(c.name as string),
             // 7,800 companies traen el placeholder genérico de Inmuebles24 como logo: eso no es logo.
             logo: (() => {
                 const u = (((c.logo as Document) ?? {}).default as string) || '';
@@ -120,11 +130,12 @@ export async function companyMetaMap(): Promise<Map<string, CompanyMeta>> {
 }
 
 const isTuhabi = (meta: Map<string, CompanyMeta> | undefined, cid: string) => !!meta?.get(cid)?.tuhabi;
+const isBaja = (meta: Map<string, CompanyMeta> | undefined, cid: string) => !!meta?.get(cid)?.baja;
 
 // ── rankings de inmobiliarias ──────────────────────────────────────
 export interface CompanyRow { id: string; name: string | null; value: number; nops: number; onboarding: boolean; logo: string | null }
 
-/** {companyId: [nombre, valor, nOps]} del mes/métrica. Excluye demos y TuHabi. */
+/** {companyId: [nombre, valor, nOps]} del mes/métrica. Excluye demos, TuHabi e inmobiliarias dadas de baja. */
 export async function companyValueByMonth(
     year: number, month: number, metric: Metric, meta?: Map<string, CompanyMeta>,
 ): Promise<Map<string, { name: string | null; value: number; nops: number }>> {
@@ -152,7 +163,7 @@ export async function companyValueByMonth(
             if (j <= 0) continue;
             const co = (op.company as Document) ?? {};
             const cid = String(co._id);
-            if (isDemo(co.name as string) || isTuhabi(meta, cid)) continue;
+            if (isDemo(co.name as string) || isTuhabi(meta, cid) || isBaja(meta, cid)) continue;
             bump(cid, (co.name as string) ?? null, j);
         }
     } else {
@@ -162,7 +173,7 @@ export async function companyValueByMonth(
         for await (const op of cur) {
             const co = (op.company as Document) ?? {};
             const cid = String(co._id);
-            if (isDemo(co.name as string) || isTuhabi(meta, cid)) continue;
+            if (isDemo(co.name as string) || isTuhabi(meta, cid) || isBaja(meta, cid)) continue;
             bump(cid, (co.name as string) ?? null, Number(((op.comission as Document) ?? {}).value ?? 0) || 0);
         }
     }
@@ -322,6 +333,8 @@ export async function topBrokersByLevel(
     const { acc, nops } = await brokerValueByMonth(year, month, metric, am.pulppo, meta);
     const by = { standard: [], professional: [], elite: [] } as Record<Level, BrokerRow[]>;
     for (const [e, v] of acc) {
+        // Asesor de una inmobiliaria dada de baja (o con la cuenta inactiva): fuera, sube el siguiente.
+        if (!asesorVigente(am, e)) continue;
         const lv = am.level.get(e) as Level | null | undefined;
         if (lv && lv in by) {
             by[lv].push({
@@ -336,19 +349,24 @@ export async function topBrokersByLevel(
 }
 
 // ── nuevos élite / profesional (primera vez) ───────────────────────
-/** El corte del mes M lleva timestamp = día 1 del mes M+1. */
+export interface NewAtLevel { email: string; name: string; company: string | null; first: string; last: string; photo: string | null }
+/** El corte del mes M lleva timestamp = día 1 del mes M+1. Sólo asesores vigentes (asesorVigente). */
 export function newAtLevel(year: number, month: number, level: Level, am: AgentMaps) {
     const corteY = year + Math.floor(month / 12);
     const corteM = (month % 12) + 1;
-    const out: { name: string; company: string | null }[] = [];
+    const out: NewAtLevel[] = [];
     for (const [e, hs] of am.hist) {
+        if (isDemo(am.company.get(e)) || !asesorVigente(am, e)) continue;
         const aqui = hs.some(([ts, lv]) => ts.getUTCFullYear() === corteY && ts.getUTCMonth() + 1 === corteM && lv === level);
         if (!aqui) continue;
         const firsts = hs.filter(([, lv]) => lv === level).map(([ts]) => ts.getTime());
         if (!firsts.length) continue;
         const first = new Date(Math.min(...firsts));
         if (first.getUTCFullYear() === corteY && first.getUTCMonth() + 1 === corteM) {
-            out.push({ name: am.name.get(e) ?? '?', company: am.company.get(e) ?? null });
+            out.push({
+                email: e, name: am.name.get(e) ?? '?', company: am.company.get(e) ?? null,
+                first: am.parts.get(e)?.[0] ?? '', last: am.parts.get(e)?.[1] ?? '', photo: am.photo.get(e) ?? null,
+            });
         }
     }
     return out;
@@ -549,8 +567,8 @@ export interface PlusData {
     general: CompanyRow[]; onboarding: CompanyRow[];
     ops: Record<string, BrokerOp[]>;   // email -> desglose (sólo de los que salen en el top)
     brokers: Record<Level, BrokerRow[]>;
-    newElite: { name: string; company: string | null }[];
-    newPro: { name: string; company: string | null }[];
+    newElite: NewAtLevel[];
+    newPro: NewAtLevel[];
     counts: LevelCount[]; flow: LevelFlow[];
     corte: { promos: number; demos: number; reached: Record<string, number>; left: Record<string, number> } | null;
     vigentes: EliteStreak[]; historicos: EliteStreak[]; revolving: Revolving[];

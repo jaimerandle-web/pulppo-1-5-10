@@ -10,7 +10,7 @@ import type { Level } from '@/lib/plus';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type El = Record<string, any>;
 export interface PolotnoDoc { width: number; height: number; pages: { background?: string; custom?: { slide?: Slide }; children: El[] }[] }
-export type Slide = 'portada' | Level | 'consultoria' | 'onboarding';
+export type Slide = 'portada' | Level | 'nuevosElite' | 'consultoria' | 'onboarding';
 
 export interface SlotBroker { first: string; last: string; inmo: string; photo: string | null }
 export interface SlotCompany { name: string; logo: string | null }
@@ -18,6 +18,8 @@ export interface RankingFill {
     mes: string;               // "Agosto"
     year: number;
     brokers: Record<Level, (SlotBroker | null)[]>;
+    /** Los que llegaron a élite por primera vez en el corte del mes. Sin ninguno no hay lámina. */
+    nuevosElite: SlotBroker[];
     consultoria: (SlotCompany | null)[];
     onboarding: (SlotCompany | null)[];
 }
@@ -262,6 +264,11 @@ export function fillTemplate(tpl: PolotnoDoc, f: RankingFill): PolotnoDoc {
                 if (ini) ini.text = b.photo ? '' : initials(b);
             });
         } else if (slide === 'consultoria' || slide === 'onboarding') {
+            // El «TOP 5» viene dibujado en el fondo: con menos lugares se tapa y se escribe «TOP 4»
+            // (o los que haya) para que no se vea un hueco al final de un top 5.
+            const llenos = f[slide].filter(Boolean).length;
+            const tapa = by('topTapa'), top = by('topTxt');
+            if (tapa && top && llenos > 0 && llenos < 5) { tapa.visible = true; top.visible = true; top.text = `TOP ${llenos}`; }
             [1, 2, 3, 4, 5].forEach((n) => {
                 const c = f[slide][n - 1], lg = by(`logo${n}`);
                 // Lugar vacío (p. ej. sólo 4 en onboarding): tapar el número que trae el fondo.
@@ -279,7 +286,68 @@ export function fillTemplate(tpl: PolotnoDoc, f: RankingFill): PolotnoDoc {
             });
         }
     }
+    // Nuevos élite: no hay diseño propio en Polotno; se arma sobre la lámina del top élite (mismo
+    // panel, barra, ícono y «¡Felicidades!») justo después de ella.
+    const iElite = doc.pages.findIndex((p) => p.custom?.slide === 'elite');
+    if (iElite >= 0 && f.nuevosElite.length) {
+        doc.pages.splice(iElite + 1, 0, nuevosElitePage(tpl.pages[iElite], f, doc.width));
+    }
     return doc;
+}
+
+/** Lámina «Nuevos · /brokers élite»: la del top élite sin el podio, con los asesores en rejilla
+ *  (hasta 3 por renglón), cada uno con foto (o iniciales), nombre e inmobiliaria. */
+function nuevosElitePage(base: PolotnoDoc['pages'][number], f: RankingFill, W: number): PolotnoDoc['pages'][number] {
+    const page: PolotnoDoc['pages'][number] = JSON.parse(JSON.stringify(base));
+    page.custom = { slide: 'nuevosElite' };
+    const els = page.children;
+    const by = (n: string) => els.find((e) => e.name === n);
+    const area = (e: El) => e.width * e.height;
+    const figs = els.filter((e) => e.type === 'figure' && !/^ph\d$/.test(e.name || ''));
+    const panel = figs.reduce((a, b) => (area(b) > area(a) ? b : a));
+    const titulo = by('{{address.neighborhood.name}}'), sub = by('text-1');
+    const barra = figs.find((e) => e !== panel && titulo && e.y <= titulo.y && e.y + e.height >= titulo.y + titulo.height * 0.5);
+    const ref = { ph: by('ph1'), ini: by('ini1'), foto: by('foto1'), nm: by('broker1'), inmo: by('inmo1') };
+    // fuera: el podio (figuras bajo la barra que no son el panel) y los huecos del top 3
+    const fuera = new Set<El>(figs.filter((e) => e !== panel && e !== barra));
+    for (const e of els) if (/^(ph|ini|foto|broker|inmo)\d$/.test(e.name || '')) fuera.add(e);
+    page.children = els.filter((e) => !fuera.has(e));
+    const mes = page.children.find((e) => e.name === 'mes'); if (mes) mes.text = `${f.mes.toUpperCase()} ${f.year}`;
+    if (titulo) titulo.text = 'NUEVOS';
+    if (sub) sub.text = String(sub.text).replace(/BROKERS\s+ELITE/i, 'BROKERS ÉLITE');
+
+    const list = f.nuevosElite;
+    const cols = Math.min(3, list.length), rows = Math.ceil(list.length / 3);
+    const x0 = panel.x + panel.width * 0.04, x1 = panel.x + panel.width * 0.96;
+    const y0 = (sub ? sub.y + sub.height : panel.y) + panel.height * 0.06, y1 = panel.y + panel.height * 0.97;
+    const cw = (x1 - x0) / 3, ch = (y1 - y0) / rows;
+    const s0 = ref.ph?.width ?? W * 0.19;                      // círculo del diseño
+    const nmFs: number = ref.nm?.fontSize ?? 37, inFs: number = ref.inmo?.fontSize ?? 16;
+    // El post parte el nombre en dos renglones y la historia lo deja en uno (igual que el top élite).
+    const renglones = /<p/i.test(String(ref.nm?.text ?? '')) ? 2 : 1;
+    const texto = nmFs * renglones * 1.2 + inFs * 2.4;         // nombre + inmobiliaria
+    const s = Math.min(s0, cw * 0.78, ch - texto - 12);
+    const k = s / s0;
+    const tinta = 'rgba(33,35,34,1)';
+    list.forEach((b, i) => {
+        const r = Math.floor(i / 3), enFila = Math.min(3, list.length - r * 3);
+        const cx = (x0 + x1) / 2 + (i % 3 - (enFila - 1) / 2) * cw;
+        const kt = Math.max(k, 0.7), nmH = nmFs * kt * renglones * 1.2;
+        const cy = y0 + r * ch + (ch - (s + 12 + texto * kt)) / 2;
+        const n = i + 1, x = cx - s / 2;
+        page.children.push(
+            { ...ref.ph, name: `ph${n}`, x, y: cy, width: s, height: s, visible: true },
+            { ...ref.ini, name: `ini${n}`, x, y: cy, width: s, height: s, fontSize: (ref.ini?.fontSize ?? 41) * k, text: b.photo ? '' : initials(b), visible: true },
+            { ...ref.foto, name: `foto${n}`, x, y: cy, width: s, height: s, src: b.photo ?? '', visible: !!b.photo },
+            { ...ref.nm, name: `nuevo${n}`, x: cx - cw * 0.47, y: cy + s + 12, width: cw * 0.94, height: nmH,
+                fontSize: nmFs * kt, lineHeight: 1.2, verticalAlign: 'top', align: 'center', fill: tinta, visible: true,
+                text: renglones === 2 ? `<p>${b.first}</p><p>${b.last}</p>` : `${b.first} ${b.last}`.trim(), custom: { fit: true, fitGroup: 'broker' } },
+            { ...ref.inmo, name: `nuevoInmo${n}`, x: cx - cw * 0.47, y: cy + s + 12 + nmH + inFs * 0.6, width: cw * 0.94, height: inFs * 1.4,
+                align: 'center', fill: tinta, visible: true,
+                text: b.inmo ? `/ ${b.inmo.toUpperCase()}` : '', custom: { fit: true, fitGroup: 'inmo' } },
+        );
+    });
+    return page;
 }
 
 /** Nombre corto para la pieza: primer nombre completo + primer apellido. */

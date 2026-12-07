@@ -16,11 +16,11 @@ const MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Ag
 type Fmt = 'post' | 'historia';
 const FMT_LBL: Record<Fmt, string> = { post: 'Post 1:1', historia: 'Historia 9:16' };
 const SLIDE_LBL: Record<Slide, string> = {
-    portada: 'Portada', elite: 'Top 3 · Élite', professional: 'Top 3 · Profesional', standard: 'Top 3 · Estándar',
+    portada: 'Portada', elite: 'Top 3 · Élite', nuevosElite: 'Nuevos élite', professional: 'Top 3 · Profesional', standard: 'Top 3 · Estándar',
     consultoria: 'Top 5 · Inmobiliarias', onboarding: 'Top 5 · Onboarding',
 };
 const SLUG: Record<Slide, string> = {
-    portada: 'portada', elite: 'elite', professional: 'profesional', standard: 'estandar',
+    portada: 'portada', elite: 'elite', nuevosElite: 'nuevos-elite', professional: 'profesional', standard: 'estandar',
     consultoria: 'top5-inmobiliarias', onboarding: 'top5-onboarding',
 };
 const LEVELS: Level[] = ['elite', 'professional', 'standard'];
@@ -37,6 +37,10 @@ function initialFill(d: PlusData): RankingFill {
     return {
         mes: MES[d.month - 1], year: d.year,
         brokers: { elite: br('elite'), professional: br('professional'), standard: br('standard') },
+        nuevosElite: d.newElite.map((b) => {
+            const [first, last] = shortName(b.first || b.name, b.last);
+            return { first, last, inmo: b.company ?? '', photo: b.photo };
+        }),
         consultoria: co(d.general), onboarding: co(d.onboarding),
     };
 }
@@ -117,6 +121,9 @@ export default function RankingImages({ d }: { d: PlusData }) {
         arr[i] = { ...(arr[i] ?? { first: '', last: '', inmo: '', photo: null }), ...patch };
         return { ...f, brokers: { ...f.brokers, [lv]: arr } };
     });
+    const setNuevo = (i: number, patch: Partial<SlotBroker> | null) => setFill((f) => ({
+        ...f, nuevosElite: patch === null ? f.nuevosElite.filter((_, j) => j !== i) : f.nuevosElite.map((b, j) => (j === i ? { ...b, ...patch } : b)),
+    }));
     const setCompany = (k: 'consultoria' | 'onboarding', i: number, patch: Partial<SlotCompany>) => setFill((f) => {
         const arr = [...f[k]];
         arr[i] = { ...(arr[i] ?? { name: '', logo: null }), ...patch };
@@ -138,6 +145,27 @@ export default function RankingImages({ d }: { d: PlusData }) {
 
     const editor = (slide: Slide) => {
         if (slide === 'portada') return <div style={{ fontSize: 11.5, color: '#777' }}>Lleva el mes ({fill.mes} {fill.year}). Nada que editar.</div>;
+        if (slide === 'nuevosElite') {
+            return (
+                <div style={{ display: 'grid', gap: 8 }}>
+                    <div style={{ fontSize: 11.5, color: '#777' }}>Llegaron a élite por primera vez en el corte de {fill.mes}. Si quitas a todos, la lámina desaparece.</div>
+                    {fill.nuevosElite.map((b, i) => (
+                        <div key={i} style={{ display: 'grid', gridTemplateColumns: '18px 1fr 1fr', gap: 5, alignItems: 'center' }}>
+                            <span style={{ fontFamily: 'EB Garamond, serif', fontSize: 16, color: GRY }}>{i + 1}</span>
+                            <input style={inp} placeholder="Nombre" value={b.first} onChange={(e) => setNuevo(i, { first: e.target.value })} />
+                            <input style={inp} placeholder="Apellido" value={b.last} onChange={(e) => setNuevo(i, { last: e.target.value })} />
+                            <span />
+                            <input style={inp} placeholder="Inmobiliaria" value={b.inmo} onChange={(e) => setNuevo(i, { inmo: e.target.value })} />
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                <Upload label={b.photo ? 'Cambiar foto' : 'Subir foto'} onFile={(x) => setNuevo(i, { photo: x })} />
+                                {b.photo && <span style={btn()} onClick={() => setNuevo(i, { photo: null })}>Iniciales</span>}
+                                <span style={btn()} onClick={() => setNuevo(i, null)}>Quitar</span>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        }
         if (LEVELS.includes(slide as Level)) {
             const lv = slide as Level;
             return (
@@ -176,6 +204,9 @@ export default function RankingImages({ d }: { d: PlusData }) {
                         </div>
                     );
                 })}
+                {fill[k].filter(Boolean).length < 5 && fill[k].some(Boolean) && (
+                    <div style={{ fontSize: 11.5, color: '#777' }}>Sólo hay {fill[k].filter(Boolean).length}: la pieza sale como <b>Top {fill[k].filter(Boolean).length}</b>.</div>
+                )}
                 <div style={{ fontSize: 10.5, color: '#888', lineHeight: 1.4 }}>
                     Los logos con fondo transparente se ponen en blanco solos. Si uno sale en placa blanca,
                     trae fondo: sube su versión PNG sin fondo.
