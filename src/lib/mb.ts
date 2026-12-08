@@ -1,12 +1,12 @@
 // Herramienta Master Brokers (borrador): datos a nivel INMOBILIARIA (una company de Mongo).
 // Overview (atención + KPIs + red flags + prioridades) + listado con el cruce de mercado (demanda,
 // precio vs. oferta MLS y vs. cierres Pulppo, competencia, calidad) + funnel comercial. Datos en vivo.
-import { ObjectId, type Document } from 'mongodb';
+import { ObjectId, type Db, type Document } from 'mongodb';
 import { getDb } from './data';
 import { getKam, esBaja } from './kam';
 import { refComps, idxPool, sanePpm, type PoolItem, type Subj } from './comparables';
 import { fichaToken } from './token';
-import { VISITA_OK, cierresInmobiliaria, enHorario, inicioDiaMx, ladoVendedor, leadsUnicos, periodoAnterior } from './mbComun';
+import { VISITA_OK, cierresInmobiliaria, enHorario, inicioDiaMx, ladoVendedor, leadsUnicosHistYVentana, periodoAnterior } from './mbComun';
 import { grupoDe } from './desempenoMb';
 
 const ADVANCED = new Set(['offer', 'offer_blocked', 'contract', 'paying', 'closed']);
@@ -231,6 +231,102 @@ async function communityAltaPct(db: Awaited<ReturnType<typeof getDb>>): Promise<
     return pct;
 }
 
+// Mercado de las colonias de la inmobiliaria (demanda, oferta deduplicada, red Pulppo, cierres comparables
+// y el benchmark de calidad). Sólo depende de las colonias, por eso corre en paralelo a los leads.
+async function mercadoZonas(db: Db, nbids: string[]) {
+    // --- mercado por zona ---
+    // demanda partida por operación: a cada propiedad se le asigna la demanda de SU operación (venta/renta).
+    const demandSale = new Map<string, number>(), demandRent = new Map<string, number>();
+    if (nbids.length) {
+        const dr = await db.collection('searches').aggregate([
+            { $match: { 'filters.addresses.id': { $in: nbids }, createdAt: { $gte: D90 } } },
+            { $unwind: '$filters.addresses' }, { $match: { 'filters.addresses.id': { $in: nbids } } },
+            { $group: { _id: '$filters.addresses.id',
+                sale: { $sum: { $cond: [{ $eq: ['$filters.operation', 'sale'] }, 1, 0] } },
+                rent: { $sum: { $cond: [{ $eq: ['$filters.operation', 'rent'] }, 1, 0] } } } }
+        ], { allowDiskUse: true }).toArray();
+        for (const r of dr) { demandSale.set(String(r._id), r.sale as number); demandRent.set(String(r._id), r.rent as number); }
+    }
+    // Oferta = el MERCADO de la colonia: red Pulppo (properties) + MLS de portales.
+    //
+    // Un mismo inmueble aparece MUCHAS veces en el MLS: lo re-publican varios portales
+    // (propiedadesDotCom, easybroker, inmuebles24) y varias agencias a la vez. Medido en
+    // ago-2026 sobre las 12 colonias con más inventario: de 35,880 anuncios, ~39% eran la
+    // misma propiedad repetida (en Polanco un depa de Rubén Darío 43 aparecía 42 veces).
+    // Sin deduplicar, "mercado" se infla entre 1.2x y 2.3x según la colonia.
+    //
+    // Se deduplica por FIRMA = colonia + tipo + m² + precio. Es la huella que sobrevive al
+    // re-scrapeo (el título y las fotos no: cada portal re-hostea sus imágenes, por eso solo
+    // 11-19% de las copias comparten URL de foto y ese camino no sirve como llave).
+    //
+    // ⚠️ Deduplicar NO es sacar a Pulppo del mercado: nuestras propiedades SON oferta y se
+    // conservan. Por eso `properties` se procesa PRIMERO — la copia que sobrevive es la
+    // nuestra — y del MLS solo se descarta lo que ya vimos. Un anuncio de Pulppo en el MLS
+    // cuya gemela no esté en el pool (por datos incompletos) se conserva: son 40 de 718 y
+    // borrarlos a ciegas subcontaría el mercado.
+    //
+    // Límite conocido: en zonas de desarrollo (Temozón, Cholul) varias unidades idénticas al
+    // mismo precio comparten firma y se colapsan en una. Es deliberado — para quien vende,
+    // un desarrollo con 40 unidades iguales es UN producto que le compite, no 40.
+    const offByNb = new Map<string, PoolItem[]>(), offByCi = new Map<string, PoolItem[]>();
+    const ofertaBruta = new Map<string, number>();
+    if (nbids.length) {
+        const firmas = new Set<string>();
+        for (const coll of ['properties', 'mls']) {
+            const cur = db.collection(coll).find(
+                { 'address.neighborhood.id': { $in: nbids }, 'status.last': 'published', 'listing.operation': 'sale', 'attributes.totalSurface': { $gt: 0 }, 'listing.value': { $gt: 0 } },
+                { projection: { type: 1, 'address.neighborhood.id': 1, 'address.city.id': 1, 'listing.value': 1, 'attributes.totalSurface': 1, 'attributes.suites': 1 } }
+            );
+            for await (const p of cur) {
+                const v = num(dig(p, 'listing', 'value')), s = num(dig(p, 'attributes', 'totalSurface'));
+                if (!v || !s || s <= 0) continue;
+                const ppm = v / s;
+                if (!sanePpm(ppm)) continue;   // misma guarda de extremos que aplicaba idxPool
+                const nb = (dig(p, 'address', 'neighborhood', 'id') as string) ?? null;
+                const type = (p.type as string) ?? '—';
+                if (nb) ofertaBruta.set(nb, (ofertaBruta.get(nb) ?? 0) + 1);
+                const firma = `${nb}|${type}|${Math.round(s)}|${Math.round(v)}`;
+                if (firmas.has(firma)) continue;
+                firmas.add(firma);
+                const it: PoolItem = { id: String(p._id), nb, ci: (dig(p, 'address', 'city', 'id') as string) ?? null, type, surf: s, suites: num(dig(p, 'attributes', 'suites')), ppm };
+                idxPool(offByNb, offByCi, it);
+            }
+        }
+    }
+
+    // Inventario de TODA la red Pulppo por colonia (cualquier operación, igual que "tus props",
+    // para que el cociente tus/Pulppo sea comparable).
+    const pulppoByNb = new Map<string, number>();
+    if (nbids.length) {
+        const pr = await db.collection('properties').aggregate([
+            { $match: { 'address.neighborhood.id': { $in: nbids }, 'status.last': 'published' } },
+            { $group: { _id: '$address.neighborhood.id', n: { $sum: 1 } } }
+        ], { allowDiskUse: true }).toArray();
+        for (const r of pr) pulppoByNb.set(String(r._id), r.n as number);
+    }
+    const cloByNb = new Map<string, PoolItem[]>(), cloByCi = new Map<string, PoolItem[]>();
+    const ops = await db.collection('operations').find(
+        { 'status.last': { $in: ['closed', 'paying'] }, closedAt: { $gte: D24 }, 'property.listing.operation': 'sale' },
+        { projection: { 'property._id': 1, 'closeValue.value': 1 } }
+    ).toArray();
+    const opVal = new Map<string, number>();
+    for (const o of ops) { const pid = dig(o, 'property', '_id'); const v = num(dig(o, 'closeValue', 'value')); if (pid && v) opVal.set(String(pid), v); }
+    if (opVal.size) {
+        const opProps = await db.collection('properties').find(
+            { _id: { $in: [...opVal.keys()].map((h) => new ObjectId(h)) } },
+            { projection: { type: 1, 'address.neighborhood.id': 1, 'address.city.id': 1, 'attributes.totalSurface': 1, 'attributes.suites': 1 } }
+        ).toArray();
+        for (const p of opProps) {
+            const s = num(dig(p, 'attributes', 'totalSurface')); const v = opVal.get(String(p._id));
+            if (!s || s <= 0 || !v) continue;
+            const it: PoolItem = { id: String(p._id), nb: (dig(p, 'address', 'neighborhood', 'id') as string) ?? null, ci: (dig(p, 'address', 'city', 'id') as string) ?? null, type: (p.type as string) ?? '—', surf: s, suites: num(dig(p, 'attributes', 'suites')), ppm: v / s };
+            idxPool(cloByNb, cloByCi, it);
+        }
+    }
+    const benchAltaPct = await communityAltaPct(db);
+    return { demandSale, demandRent, offByNb, offByCi, ofertaBruta, pulppoByNb, cloByNb, cloByCi, benchAltaPct };
+}
+
 export async function fetchInmobiliaria(companyId: string): Promise<MBData | null> {
     let cid: ObjectId;
     try { cid = new ObjectId(companyId); } catch { return null; }
@@ -251,11 +347,15 @@ export async function fetchInmobiliaria(companyId: string): Promise<MBData | nul
     // LEADS ÚNICOS con el cargador de toda /mb (mbComun.leadsUnicos): de la inmobiliaria por compañía O por
     // propiedad (cualquier estatus), sin spam, primera vez del par contacto + propiedad en 400 días. Mismo número
     // que Marketing, Consultas y Desempeño. `hist` (sin corte) = detalle por propiedad «Todo (histórico)».
-    const PROJ = { answeredAt: 1, agent: 1, 'property.listing.operation': 1 };
-    const [hist, recientes] = await Promise.all([
-        leadsUnicos(db, comps, new Date(0), FIN, PROJ, 0),
-        leadsUnicos(db, comps, D90, FIN, PROJ),
-    ]);
+    // Del asesor sólo id y nombre: traer `agent` completo triplicaba el tiempo (DH: 21 s → 7 s, dic-2026).
+    const PROJ = { answeredAt: 1, 'agent._id': 1, 'agent.firstName': 1, 'agent.lastName': 1, 'property.listing.operation': 1 };
+    // Mercado y cierres no dependen de los leads: arrancan ya y se esperan donde se usan (el panel
+    // tardaba 30–60 s haciendo todo en fila; los brokers veían la página en blanco y «botones que no hacen nada»).
+    const mercadoP = mercadoZonas(db, nbids);
+    const cierresP = cierresInmobiliaria(String(cid), new Date(0), new Date(Date.now() + 864e5));
+    // no dejar promesas rechazadas sin manejar si algo de en medio truena; el error real sale en el await
+    mercadoP.catch(() => {}); cierresP.catch(() => {});
+    const { hist, ventana: recientes } = await leadsUnicosHistYVentana(db, comps, D90, FIN, PROJ);
     const pidOp = new Map(props.map((p) => [String(p._id), dig(p, 'listing', 'operation') as string]));
     // asesores DE la inmobiliaria (por el inventario que traen). Un broker de otra inmobiliaria
     // puede atender un lead sobre tu inventario y no debe aparecer como si fuera de tu equipo.
@@ -411,7 +511,7 @@ export async function fetchInmobiliaria(companyId: string): Promise<MBData | nul
     // CIERRES = los de Desempeño (cierresMb): ambos lados, sin duplicar (propiedad + comprador + lado).
     // A cada propiedad se le asignan los de su lado VENDEDOR; los que sólo trajo al comprador (la
     // propiedad es de otra inmobiliaria) van aparte en `cierresComprador`.
-    const cierresHist = await cierresInmobiliaria(String(cid), new Date(0), new Date(Date.now() + 864e5));
+    const cierresHist = await cierresP;
     const cloMap = new Map<string, number>();
     for (const c of cierresHist) if (ladoVendedor(c)) cloMap.set(c.propertyId, (cloMap.get(c.propertyId) ?? 0) + 1);
     const cierresComprador = cierresHist.filter((c) => !ladoVendedor(c))
@@ -465,96 +565,7 @@ export async function fetchInmobiliaria(companyId: string): Promise<MBData | nul
         }
     }
 
-    // --- mercado por zona ---
-    // demanda partida por operación: a cada propiedad se le asigna la demanda de SU operación (venta/renta).
-    const demandSale = new Map<string, number>(), demandRent = new Map<string, number>();
-    if (nbids.length) {
-        const dr = await db.collection('searches').aggregate([
-            { $match: { 'filters.addresses.id': { $in: nbids }, createdAt: { $gte: D90 } } },
-            { $unwind: '$filters.addresses' }, { $match: { 'filters.addresses.id': { $in: nbids } } },
-            { $group: { _id: '$filters.addresses.id',
-                sale: { $sum: { $cond: [{ $eq: ['$filters.operation', 'sale'] }, 1, 0] } },
-                rent: { $sum: { $cond: [{ $eq: ['$filters.operation', 'rent'] }, 1, 0] } } } }
-        ], { allowDiskUse: true }).toArray();
-        for (const r of dr) { demandSale.set(String(r._id), r.sale as number); demandRent.set(String(r._id), r.rent as number); }
-    }
-    // Oferta = el MERCADO de la colonia: red Pulppo (properties) + MLS de portales.
-    //
-    // Un mismo inmueble aparece MUCHAS veces en el MLS: lo re-publican varios portales
-    // (propiedadesDotCom, easybroker, inmuebles24) y varias agencias a la vez. Medido en
-    // ago-2026 sobre las 12 colonias con más inventario: de 35,880 anuncios, ~39% eran la
-    // misma propiedad repetida (en Polanco un depa de Rubén Darío 43 aparecía 42 veces).
-    // Sin deduplicar, "mercado" se infla entre 1.2x y 2.3x según la colonia.
-    //
-    // Se deduplica por FIRMA = colonia + tipo + m² + precio. Es la huella que sobrevive al
-    // re-scrapeo (el título y las fotos no: cada portal re-hostea sus imágenes, por eso solo
-    // 11-19% de las copias comparten URL de foto y ese camino no sirve como llave).
-    //
-    // ⚠️ Deduplicar NO es sacar a Pulppo del mercado: nuestras propiedades SON oferta y se
-    // conservan. Por eso `properties` se procesa PRIMERO — la copia que sobrevive es la
-    // nuestra — y del MLS solo se descarta lo que ya vimos. Un anuncio de Pulppo en el MLS
-    // cuya gemela no esté en el pool (por datos incompletos) se conserva: son 40 de 718 y
-    // borrarlos a ciegas subcontaría el mercado.
-    //
-    // Límite conocido: en zonas de desarrollo (Temozón, Cholul) varias unidades idénticas al
-    // mismo precio comparten firma y se colapsan en una. Es deliberado — para quien vende,
-    // un desarrollo con 40 unidades iguales es UN producto que le compite, no 40.
-    const offByNb = new Map<string, PoolItem[]>(), offByCi = new Map<string, PoolItem[]>();
-    const ofertaBruta = new Map<string, number>();
-    if (nbids.length) {
-        const firmas = new Set<string>();
-        for (const coll of ['properties', 'mls']) {
-            const cur = db.collection(coll).find(
-                { 'address.neighborhood.id': { $in: nbids }, 'status.last': 'published', 'listing.operation': 'sale', 'attributes.totalSurface': { $gt: 0 }, 'listing.value': { $gt: 0 } },
-                { projection: { type: 1, 'address.neighborhood.id': 1, 'address.city.id': 1, 'listing.value': 1, 'attributes.totalSurface': 1, 'attributes.suites': 1 } }
-            );
-            for await (const p of cur) {
-                const v = num(dig(p, 'listing', 'value')), s = num(dig(p, 'attributes', 'totalSurface'));
-                if (!v || !s || s <= 0) continue;
-                const ppm = v / s;
-                if (!sanePpm(ppm)) continue;   // misma guarda de extremos que aplicaba idxPool
-                const nb = (dig(p, 'address', 'neighborhood', 'id') as string) ?? null;
-                const type = (p.type as string) ?? '—';
-                if (nb) ofertaBruta.set(nb, (ofertaBruta.get(nb) ?? 0) + 1);
-                const firma = `${nb}|${type}|${Math.round(s)}|${Math.round(v)}`;
-                if (firmas.has(firma)) continue;
-                firmas.add(firma);
-                const it: PoolItem = { id: String(p._id), nb, ci: (dig(p, 'address', 'city', 'id') as string) ?? null, type, surf: s, suites: num(dig(p, 'attributes', 'suites')), ppm };
-                idxPool(offByNb, offByCi, it);
-            }
-        }
-    }
-
-    // Inventario de TODA la red Pulppo por colonia (cualquier operación, igual que "tus props",
-    // para que el cociente tus/Pulppo sea comparable).
-    const pulppoByNb = new Map<string, number>();
-    if (nbids.length) {
-        const pr = await db.collection('properties').aggregate([
-            { $match: { 'address.neighborhood.id': { $in: nbids }, 'status.last': 'published' } },
-            { $group: { _id: '$address.neighborhood.id', n: { $sum: 1 } } }
-        ], { allowDiskUse: true }).toArray();
-        for (const r of pr) pulppoByNb.set(String(r._id), r.n as number);
-    }
-    const cloByNb = new Map<string, PoolItem[]>(), cloByCi = new Map<string, PoolItem[]>();
-    const ops = await db.collection('operations').find(
-        { 'status.last': { $in: ['closed', 'paying'] }, closedAt: { $gte: D24 }, 'property.listing.operation': 'sale' },
-        { projection: { 'property._id': 1, 'closeValue.value': 1 } }
-    ).toArray();
-    const opVal = new Map<string, number>();
-    for (const o of ops) { const pid = dig(o, 'property', '_id'); const v = num(dig(o, 'closeValue', 'value')); if (pid && v) opVal.set(String(pid), v); }
-    if (opVal.size) {
-        const opProps = await db.collection('properties').find(
-            { _id: { $in: [...opVal.keys()].map((h) => new ObjectId(h)) } },
-            { projection: { type: 1, 'address.neighborhood.id': 1, 'address.city.id': 1, 'attributes.totalSurface': 1, 'attributes.suites': 1 } }
-        ).toArray();
-        for (const p of opProps) {
-            const s = num(dig(p, 'attributes', 'totalSurface')); const v = opVal.get(String(p._id));
-            if (!s || s <= 0 || !v) continue;
-            const it: PoolItem = { id: String(p._id), nb: (dig(p, 'address', 'neighborhood', 'id') as string) ?? null, ci: (dig(p, 'address', 'city', 'id') as string) ?? null, type: (p.type as string) ?? '—', surf: s, suites: num(dig(p, 'attributes', 'suites')), ppm: v / s };
-            idxPool(cloByNb, cloByCi, it);
-        }
-    }
-    const benchAltaPct = await communityAltaPct(db);
+    const { demandSale, demandRent, offByNb, offByCi, ofertaBruta, pulppoByNb, cloByNb, cloByCi, benchAltaPct } = await mercadoP;
 
     // comisión y cierres por asesor (90d) para las flags: los cierres de Desempeño (ambos lados), al
     // asesor del lado de la inmobiliaria, con la comisión COBRADA de ese lado

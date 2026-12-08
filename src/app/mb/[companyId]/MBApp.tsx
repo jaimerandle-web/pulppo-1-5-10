@@ -519,7 +519,7 @@ function PropTable({ d, seg, setSeg }: { d: MBData; seg: Seg; setSeg: (s: Seg) =
 }
 
 // `verMarketing` lo decide el servidor (page.tsx): hoy sólo el equipo interno (lib/marketingAcceso.ts).
-export default function MBApp({ d, verMarketing = false, interno = false }: { d: MBData; verMarketing?: boolean; interno?: boolean }) {
+export default function MBApp({ d, verMarketing = false, interno = false, conTu2026 = true }: { d: MBData; verMarketing?: boolean; interno?: boolean; conTu2026?: boolean }) {
     const [sinResp, setSinResp] = useState(false);
     const [orto, setOrto] = useState<Record<string, ErrorOrto[]>>({});
     useEffect(() => {
@@ -626,7 +626,7 @@ export default function MBApp({ d, verMarketing = false, interno = false }: { d:
                     <span style={{ fontSize: 13.5, fontWeight: 600 }}>{SECTION_LABEL[section]}</span>
                 </button>
                 <div className={`mb-nav${menuAbierto ? ' abierto' : ''}`}>
-                    {nav('overview', 'Overview')}{nav('props', 'Propiedades')}{CON_DESTACADOS.has(d.companyId) && nav('destacados', 'Destacados')}{conDesempeno(d.companyId) && nav('desempeno', 'Desempeño')}{conBusquedas(d.companyId) && nav('busquedas', 'Búsquedas')}{verMarketing && nav('marketing', 'Marketing')}{verMarketing && nav('consultas', 'Consultas')}{tieneMercado(d.companyId) && nav('mercado', 'Mercado')}{tieneDatos(d.companyId) && nav('datos', 'Datos')}{verTu2026(d.companyId, interno) && nav('tu2026', 'Tu 2026')}{nav('p1510', '1·5·10')}{nav('analisis', 'Generador de análisis')}{nav('comoleer', 'Cómo leer esto')}
+                    {nav('overview', 'Overview')}{nav('props', 'Propiedades')}{CON_DESTACADOS.has(d.companyId) && nav('destacados', 'Destacados')}{conDesempeno(d.companyId) && nav('desempeno', 'Desempeño')}{conBusquedas(d.companyId) && nav('busquedas', 'Búsquedas')}{verMarketing && nav('marketing', 'Marketing')}{verMarketing && nav('consultas', 'Consultas')}{tieneMercado(d.companyId) && nav('mercado', 'Mercado')}{tieneDatos(d.companyId) && nav('datos', 'Datos')}{conTu2026 && verTu2026(d.companyId, interno) && nav('tu2026', 'Tu 2026')}{nav('p1510', '1·5·10')}{nav('analisis', 'Generador de análisis')}{nav('comoleer', 'Cómo leer esto')}
                 </div>
                 <div className="mb-side-pie" style={{ marginTop: 18, padding: '0 8px', fontSize: 9, color: GRY }}>Borrador · datos en vivo</div>
             </aside>
@@ -1054,7 +1054,7 @@ export default function MBApp({ d, verMarketing = false, interno = false }: { d:
                     </div>
                 )}
 
-                {montada('tu2026') && verTu2026(d.companyId, interno) && (
+                {montada('tu2026') && conTu2026 && verTu2026(d.companyId, interno) && (
                     <div style={oculta('tu2026')}>
                         <div style={eyebrow}>Tu 2026</div><div style={accent} />
                         <div style={{ fontFamily: 'EB Garamond, serif', fontSize: 26, lineHeight: 1.15, marginBottom: 4 }}>

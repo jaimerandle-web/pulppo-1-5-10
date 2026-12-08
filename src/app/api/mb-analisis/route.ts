@@ -4,7 +4,7 @@ import { canAccessCompany } from '@/lib/companyAccess';
 // Análisis por inmobiliaria para Master Brokers: scoped por companyId (la liga), audiencia 'mb'
 // (sin destacados ni metas OKR internas). Datos en vivo, read-only.
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function POST(req: Request) {
     try {

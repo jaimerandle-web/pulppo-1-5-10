@@ -3,6 +3,7 @@ import { fetchInmobiliaria } from '@/lib/mb';
 import { demoData } from '@/lib/mbDemo';
 import { canAccessCompany, currentUser } from '@/lib/companyAccess';
 import { MARKETING_EMPRESAS, puedeVerMarketing } from '@/lib/marketingAcceso';
+import { deFoto } from '@/lib/tu2026Foto';
 import MBApp from './MBApp';
 
 // Herramienta Master Brokers — PRIMER BORRADOR. Fetch server-side; la UI (secciones + tabla
@@ -22,5 +23,8 @@ export default async function MBPage({ params }: { params: Promise<{ companyId: 
     // Marketing y Consultas (ver lib/marketingAcceso.ts); la API vuelve a validarlo. `interno` muestra lo de Pulppo.
     const user = await currentUser();
     const verMarketing = MARKETING_EMPRESAS.has(companyId) && puedeVerMarketing(user, companyId);
-    return <MBApp d={d} verMarketing={verMarketing} interno={!!user?.internal} />;
+    // «Tu 2026» sólo existe para las inmobiliarias de la lista de clientes (las que están en la foto del 30-nov).
+    // Sin esto, 84 inmobiliarias fuera de la lista veían la pestaña y al abrirla «no está en la lista de clientes» (dic-2026).
+    const conTu2026 = !!deFoto(companyId, 'anio');
+    return <MBApp d={d} verMarketing={verMarketing} interno={!!user?.internal} conTu2026={conTu2026} />;
 }

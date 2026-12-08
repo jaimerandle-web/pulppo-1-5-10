@@ -51,6 +51,31 @@ export async function leadsUnicos(db: Db, comps: ObjectId[], desde: Date, hasta:
     }
     return out;
 }
+/**
+ * Las dos lecturas de leadsUnicos que hace el Overview —histórico completo (`historiaDias = 0` desde 1970)
+ * y la ventana [desde, hasta) con 400 días de historia— en UNA sola pasada por `leads`. Mismo resultado
+ * que llamar leadsUnicos dos veces: en la ventana, un lead cuenta si su par contacto + propiedad no
+ * apareció en los 400 días previos (por eso se guarda la ÚLTIMA vez que se vio cada par).
+ * Dic-2026: el doble escaneo era ~8 s del panel en inmobiliarias grandes (DH 42K leads).
+ */
+export async function leadsUnicosHistYVentana(db: Db, comps: ObjectId[], desde: Date, hasta: Date, projection: Document = {}, historiaDias = 400): Promise<{ hist: Document[]; ventana: Document[] }> {
+    const props = (await db.collection('properties').find({ 'company._id': { $in: comps } }, { projection: { _id: 1 } }).toArray()).map((p) => p._id);
+    const corte = desde.getTime() - historiaDias * DIA_MS;
+    const ultima = new Map<string, number>();
+    const hist: Document[] = [], ventana: Document[] = [];
+    for await (const l of db.collection('leads').find(
+        { $or: [{ 'company._id': { $in: comps } }, { 'property._id': { $in: props } }], createdAt: { $lt: hasta } },
+        { projection: { ...projection, createdAt: 1, source: 1, 'contact._id': 1, 'property._id': 1 } }).sort({ createdAt: 1 })) {
+        if (!(l.createdAt instanceof Date) || esSpamLead(l)) continue;
+        const k = claveLead(l), t = l.createdAt.getTime();
+        const prev = ultima.get(k);
+        if (prev === undefined) hist.push(l);
+        if (t >= desde.getTime() && (prev === undefined || prev < corte)) ventana.push(l);
+        // sólo cuenta como «visto» para la ventana si cae en su historia (la lectura original empezaba en `corte`)
+        if (t >= corte || prev === undefined) ultima.set(k, t);
+    }
+    return { hist, ventana };
+}
 /** estados de visita que cuentan */
 export const VISITA_OK = ['confirmed', 'pending'];
 
