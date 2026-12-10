@@ -1,11 +1,11 @@
 'use client';
 // Piezas compartidas de la vista del año de /portales (VistaAnual + Dashboard): tokens, mini-gráficas, tarjetas,
 // focos y las gráficas por canal. Vive aparte para que Dashboard.tsx no importe a VistaAnual (import circular).
-import { type ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, Legend, ReferenceArea, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { InventarioMeses, MesCubo } from '@/lib/portales/anual';
 import { ORDEN_INMOBILIARIAS } from '@/lib/portales/ordenInmobiliarias';
-import { PORTALES, PORTAL, agregarCeldas, agregarCierres, mesCorto, portalDeCanal, portalDeFuente, type Agg, type Filtro, type Foco, type MesInfo, type Rango } from '@/lib/portales/focos';
+import { PORTALES, PORTAL, agregarCeldas, agregarCierres, leadsPorDia, mesCorto, portalDeCanal, portalDeFuente, type Agg, type Filtro, type Foco, type MesInfo, type Rango } from '@/lib/portales/focos';
 
 export const BLK = '#212322', YEL = '#F6BE00', GRY = '#B7B7B7', LGT = '#F3F3F3', RED = '#A52003', SEA = '#529999';
 export const R = 2;
@@ -146,3 +146,95 @@ export function PorCanalChart({ c, que }: { c: Ctx; que: 'leads' | 'cierres' }) 
     );
 }
 
+
+// ── tabla ordenable ──────────────────────────────────────────────────────────────────────────────
+// Ale (9-dic-2026): «todas las tablas necesito poder sortear o acomodar por cada columna». Clic en el encabezado ordena
+// (primero de mayor a menor; otro clic, al revés). Los vacíos van siempre al final.
+export interface Col<T> {
+    k: string; label: ReactNode; v: (r: T) => number | string | null | undefined;
+    cell?: (r: T) => ReactNode; left?: boolean; title?: string; td?: (r: T) => CSSProperties;
+}
+export function TablaOrden<T>({ cols, rows, keyOf, orden0, total, minWidth = 700, limite, onRow, nota }: {
+    cols: Col<T>[]; rows: T[]; keyOf: (r: T) => string; orden0?: string; total?: ReactNode[]; minWidth?: number;
+    limite?: number; onRow?: (r: T) => void; nota?: (n: number, de: number) => ReactNode;
+}) {
+    const [ord, setOrd] = useState<{ k: string; desc: boolean }>({ k: orden0 ?? cols[1]?.k ?? cols[0].k, desc: true });
+    const col = cols.find((c) => c.k === ord.k) ?? cols[0];
+    const vacioV = (x: unknown) => x == null || x === '' || (typeof x === 'number' && !isFinite(x));
+    const orden = [...rows].sort((a, b) => {
+        const x = col.v(a), y = col.v(b);
+        if (vacioV(x) && vacioV(y)) return 0;
+        if (vacioV(x)) return 1;
+        if (vacioV(y)) return -1;
+        const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es');
+        return ord.desc ? -r : r;
+    });
+    const vis = limite ? orden.slice(0, limite) : orden;
+    const th: CSSProperties = { textAlign: 'right', padding: '7px 8px', borderBottom: `1px solid ${BLK}`, fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '.4px',
+        color: '#666', whiteSpace: 'nowrap', position: 'sticky', top: 0, background: '#fff', cursor: 'pointer', userSelect: 'none' };
+    const td: CSSProperties = { padding: '6px 8px', borderBottom: `1px solid ${LGT}`, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12 };
+    const tdT: CSSProperties = { ...td, fontWeight: 800, borderTop: `1px solid ${BLK}` };
+    return (
+        <>
+            <div className="va-scroll">
+                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth }}>
+                    <thead><tr>
+                        {cols.map((c) => (
+                            <th key={c.k} title={c.title ?? 'Clic para ordenar'} style={{ ...th, textAlign: c.left ? 'left' : 'right', color: c.k === ord.k ? BLK : '#666' }}
+                                onClick={() => setOrd((o) => ({ k: c.k, desc: o.k === c.k ? !o.desc : !c.left }))}>
+                                {c.label}{c.k === ord.k ? (ord.desc ? ' ▼' : ' ▲') : ''}
+                            </th>
+                        ))}
+                    </tr></thead>
+                    <tbody>
+                        {vis.map((r) => (
+                            <tr key={keyOf(r)} onClick={onRow ? () => onRow(r) : undefined} style={{ cursor: onRow ? 'pointer' : 'default' }}>
+                                {cols.map((c) => (
+                                    <td key={c.k} style={{ ...td, ...(c.left ? { textAlign: 'left', whiteSpace: 'normal', minWidth: 150 } : {}), ...(c.td?.(r) ?? {}) }}>
+                                        {c.cell ? c.cell(r) : (() => { const x = c.v(r); return typeof x === 'number' ? f0(x) : x ?? '—'; })()}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                        {total && <tr>{total.map((x, i) => <td key={i} style={{ ...tdT, textAlign: i === 0 ? 'left' : 'right' }}>{x}</td>)}</tr>}
+                    </tbody>
+                </table>
+            </div>
+            {limite && rows.length > limite && nota ? nota(limite, rows.length) : null}
+        </>
+    );
+}
+
+/** leads por día o por semana (lunes a domingo) dentro del periodo, apilados por canal */
+export function PorDiaChart({ c, gran }: { c: Ctx; gran: 'dia' | 'semana' }) {
+    const acc = new Map<string, Record<string, number>>();
+    const keys = new Set<string>();
+    const hoy = new Date(Date.now() - 6 * 3600_000).toISOString().slice(0, 10);
+    for (let i = c.rango.a; i <= c.rango.b; i++) {
+        const m = c.info[i].mes;
+        for (const { dia, k, n } of leadsPorDia(m, c.cubos[m].celdas, c.filtro, (y) => portalDeCanal(y[0]))) {
+            if (dia > hoy) continue;
+            let x = dia;
+            if (gran === 'semana') { const d = new Date(`${dia}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); x = d.toISOString().slice(0, 10); }
+            const row = acc.get(x) ?? acc.set(x, {}).get(x)!;
+            row[k] = (row[k] ?? 0) + n; keys.add(k);
+        }
+    }
+    const MESC = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    const lbl = (d: string) => `${gran === 'semana' ? 'sem ' : ''}${Number(d.slice(8))} ${MESC[Number(d.slice(5, 7)) - 1]}`;
+    const data = [...acc.keys()].sort().map((d) => ({ mes: lbl(d), ...Object.fromEntries(Object.entries(acc.get(d)!).map(([k, n]) => [PORTAL[k].nombre, n])) }));
+    const orden = PORTALES.map((p) => p.key).filter((k) => keys.has(k));
+    if (!data.length) return <div style={{ fontSize: 12, color: '#888', padding: '12px 0' }}>{c.info.some((m) => !c.cubos[m.mes]?.celdas[0]?.[15]) ? 'Recalculando el detalle por día…' : 'Sin leads en el periodo.'}</div>;
+    return (
+        <Grafica alto={250}>
+            <BarChart data={data} margin={{ left: -10, right: 6, top: 4 }}>
+                <CartesianGrid vertical={false} stroke={LGT} />
+                <XAxis dataKey="mes" tick={{ fontSize: 10 }} interval={data.length > 40 ? Math.ceil(data.length / 30) : 0} angle={-30} textAnchor="end" height={44} />
+                <YAxis tick={{ fontSize: 10.5 }} />
+                <Tooltip {...tip} formatter={(v) => f0(Number(v))} />
+                <Legend wrapperStyle={{ fontSize: 10.5 }} iconSize={8} />
+                {orden.map((k, i) => <Bar key={k} dataKey={PORTAL[k].nombre} stackId="a" isAnimationActive={false} fill={PORTAL[k].color} radius={i === orden.length - 1 ? [2, 2, 0, 0] : undefined} />)}
+            </BarChart>
+        </Grafica>
+    );
+}

@@ -627,6 +627,23 @@ Ale: «¿por portal y por inmobiliaria o un solo dashboard completo con filtros?
 - **Anuncios**: avisos en línea hoy por nivel × tier de la lista (TOP/MID/BOTTOM) con % con lead en 30 d (de Publicación).
 - Pendiente: % contacto (con conversación) no está en el cubo (vive en Leads y calidad); correo de recapitulación semanal
   (volumen, operación, visita, CPL) y mensual (revenue, ticket, ROI, cobertura) — idea de Ale para la columna «Frecuencia».
+- **9-dic-2026 (comentarios de Ale):**
+  - **Cubo v6**: por celda, `vis30` (visitó en ≤30 d), `ofe90` (ofertó en ≤90 d), `clo90` (cerró en su VENTANA: venta ≤180 d,
+    renta ≤90 d — en venta sólo 44% de los cierres llega en 90 d) y `dias` (leads por día del mes, hora MX); el cierre trae su día
+    del mes (índice 8). Funnel = cohorte con VENTANA FIJA (todos los meses se miden igual; lo que no cumple su ventana sale
+    «madurando»), tabla «Mes a mes» y «Cerraron a hoy» (sin ventana) al lado. Ale preguntaba «¿por qué sólo los leads de
+    octubre?»: la cohorte SÍ cuenta lo que pasa en meses siguientes; se explica en el subtítulo.
+  - **Mes en curso al mismo día**: con el mes en curso elegido, leads/cierres/revenue se comparan contra lo que llevaban los 3
+    meses previos al mismo día (`hastaDia` en focos.ts); en periodos largos que lo incluyen, el promedio usa sólo meses completos.
+  - Volumen Diario / Semanal / Mensual (`PorDiaChart`). TODAS las tablas ordenables (`TablaOrden` en piezas.tsx).
+  - **Inversión fijada** (`INVERSION_ACORDADA` en anual.ts) para los meses sin tab o con tab copiado (sep-2026+): i24 $589,440
+    + NURA $38,910 + EB $1,990 + CyT $4,917 + Doorvel $708 + Meta $16,282 (placeholder = agosto); MeLi sigue del deal.
+  - **¿Por qué no reciben leads?** (`lib/portales/sinLeads.ts`, `?view=sinleads&inmo=`, UI `SinLeads.tsx`): por inmobiliaria, cada
+    publicada sin lead en 30 d con UN motivo (no se muestra → recién → cara ≥1.3× colonia → sin demanda → ficha débil → casi nadie
+    la ve → sin causa visible) usando el scoring de avisos (`datosDe`). Cobertura v2 trae los zombies por motivo barato (sin
+    scoring). Se abre desde Cobertura (Por inmobiliaria), «Destacados sin un lead» y «Uso del cupo» en Publicación.
+  - Publicación: «¿Por qué no se usa?» bajo la bolsa de i24, simples y Oro Premium (sin asignar en el tool vs asignado sin
+    publicar, por inmobiliaria con su motivo), leyenda de colores del uso del cupo y tooltip por celda.
 
 ## /portales → Asignación (fase 3, nov-2026)
 

@@ -31,11 +31,14 @@ const CERRADA = new Set(['closed', 'paying']);
 
 /** fila del cubo: canal · inmobiliaria ('' = fuera de la lista) · operación ('s' venta, 'r' renta, '' sin dato) ·
  *  leads · leads en horario · respondidos en <1 h (de los de horario) · respondidos · visitaron · ofertaron · cerraron ·
- *  minutos a la 1ª respuesta (suma, de los de horario respondidos, cada uno topado a 24 h) · cuántos entran en esa suma */
-export type CeldaMes = [string, string, 's' | 'r' | '', number, number, number, number, number, number, number, number, number];
-export const C = { canal: 0, inmo: 1, op: 2, leads: 3, hor: 4, r1h: 5, resp: 6, vis: 7, ofe: 8, clo: 9, minSum: 10, minN: 11 } as const;
-/** cierre del mes: fuente · inmobiliaria vendedora · compradora · operación · regalía · comisión · estatus · valor de la operación */
-export type CierreMes = [string, string, string, 's' | 'r' | '', number, number, 'closed' | 'paying', number];
+ *  minutos a la 1ª respuesta (suma, de los de horario respondidos, cada uno topado a 24 h) · cuántos entran en esa suma ·
+ *  (v5, dic-2026) visitaron en ≤30 días · ofertaron en ≤90 días · cerraron en su ventana: venta ≤180 días, renta ≤90 (VENTANA FIJA: así un mes viejo no
+ *  sale mejor sólo por llevar más tiempo madurando) · leads por día del mes (hora México; para diario/semanal y «al mismo día») */
+export type CeldaMes = [string, string, 's' | 'r' | '', number, number, number, number, number, number, number, number, number, number, number, number, number[]];
+export const C = { canal: 0, inmo: 1, op: 2, leads: 3, hor: 4, r1h: 5, resp: 6, vis: 7, ofe: 8, clo: 9, minSum: 10, minN: 11, vis30: 12, ofe90: 13, clo90: 14, dias: 15 } as const;
+/** cierre del mes: fuente · inmobiliaria vendedora · compradora · operación · regalía · comisión · estatus · valor de la operación ·
+ *  día del mes del cierre (v5) */
+export type CierreMes = [string, string, string, 's' | 'r' | '', number, number, 'closed' | 'paying', number, number];
 /** operación VIVA creada en el mes (el forecast): fuente · vendedora · compradora · operación · estatus · comisión */
 export type PipeMes = [string, string, string, 's' | 'r' | '', 'offer' | 'offer_blocked' | 'contract', number];
 export interface MesCubo {
@@ -107,7 +110,7 @@ async function calcularMes(mes: string): Promise<MesCubo> {
             if (dig(p, 'company', '_id')) compDeProp.set(String(p._id), String(dig(p, 'company', '_id')));
 
     // 4) visitas y ofertas posteriores de esos contactos (con la compañía de quien atendió)
-    type Ev = { t: number; comps: string[]; cerrada?: boolean };
+    type Ev = { t: number; comps: string[]; cerrada?: boolean; tc?: number };
     const visitas = new Map<string, Ev[]>(), ofertas = new Map<string, Ev[]>();
     const push = (m: Map<string, Ev[]>, k: string, e: Ev) => (m.get(k) ?? m.set(k, []).get(k)!).push(e);
     const cids = [...new Set(leads.map((l) => dig(l, 'contact', '_id')).filter((x): x is ObjectId => x instanceof ObjectId).map(String))];
@@ -123,9 +126,10 @@ async function calcularMes(mes: string): Promise<MesCubo> {
             })(),
             (async () => {
                 for await (const o of db.collection('operations').find({ 'buyer.contact._id': { $in: oids } },
-                    { projection: { 'buyer.contact._id': 1, createdAt: 1, 'status.last': 1, 'buyer.company._id': 1, 'seller.company._id': 1 } }))
+                    { projection: { 'buyer.contact._id': 1, createdAt: 1, closedAt: 1, 'status.last': 1, 'buyer.company._id': 1, 'seller.company._id': 1 } }))
                     if (isDate(o.createdAt)) push(ofertas, String(dig(o, 'buyer', 'contact', '_id')), {
                         t: o.createdAt.getTime(), cerrada: CERRADA.has(String(dig(o, 'status', 'last'))),
+                        tc: isDate(o.closedAt) ? o.closedAt.getTime() : undefined,
                         comps: [String(dig(o, 'buyer', 'company', '_id') ?? ''), String(dig(o, 'seller', 'company', '_id') ?? '')],
                     });
             })(),
@@ -134,14 +138,16 @@ async function calcularMes(mes: string): Promise<MesCubo> {
 
     // 5) al cubo
     const cubo = new Map<string, CeldaMes>();
+    const nDias = Math.round((inicioMes(sigMes(mes)).getTime() - A.getTime()) / DIA);
     for (const l of leads) {
         const comp = String(dig(l, 'company', '_id') ?? compDeProp.get(String(dig(l, 'property', '_id') ?? '')) ?? '');
         const inmo = nombreDe.get(comp) ?? '';
         const canal = canalDeLead(l.source, dig(l, 'company', 'name'), cuentaI24DeLead(l));
         const op = opDe(dig(l, 'property', 'listing', 'operation'));
         const k = `${canal}|${inmo}|${op}`;
-        const c = cubo.get(k) ?? cubo.set(k, [canal, inmo, op, 0, 0, 0, 0, 0, 0, 0, 0, 0]).get(k)!;
+        const c = cubo.get(k) ?? cubo.set(k, [canal, inmo, op, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, new Array(nDias).fill(0)]).get(k)!;
         const t = (l.createdAt as Date).getTime();
+        c[C.dias][Math.min(nDias - 1, Math.max(0, Math.floor((t - A.getTime()) / DIA)))] += 1;
         const ans = l.answeredAt;
         c[C.leads] += 1;
         if (isDate(ans)) c[C.resp] += 1;
@@ -155,10 +161,15 @@ async function calcularMes(mes: string): Promise<MesCubo> {
         if (!cid || !comp) continue;
         const suyas = inmo ? idsDe.get(inmo)! : new Set([comp]);
         const conElla = (e: Ev) => e.t >= t && e.comps.some((x) => suyas.has(x));
-        if ((visitas.get(cid) ?? []).some(conElla)) c[C.vis] += 1;
+        const vs = (visitas.get(cid) ?? []).filter(conElla);
+        if (vs.length) c[C.vis] += 1;
+        if (vs.some((e) => e.t - t <= 30 * DIA)) c[C.vis30] += 1;
         const ofs = (ofertas.get(cid) ?? []).filter(conElla);
         if (ofs.length) c[C.ofe] += 1;
         if (ofs.some((e) => e.cerrada)) c[C.clo] += 1;
+        if (ofs.some((e) => e.t - t <= 90 * DIA)) c[C.ofe90] += 1;
+        // venta tarda más: medido jun-2026, sólo 44% de los cierres de venta llega en 90 días → venta 180 d, renta 90 d
+        if (ofs.some((e) => e.cerrada && e.tc != null && e.tc - t <= (op === 's' ? 180 : 90) * DIA)) c[C.clo90] += 1;
     }
 
     // 6) cierres del mes (actividad), con la inmobiliaria de cada lado
@@ -167,6 +178,8 @@ async function calcularMes(mes: string): Promise<MesCubo> {
         x.fuente, nombreDe.get(x.vendeId ?? '') ?? '', nombreDe.get(x.compraId ?? '') ?? '',
         x.operacion === 'Venta' ? 's' : x.operacion === 'Renta' ? 'r' : '', Math.round(x.regalia), Math.round(x.comision),
         x.estatus === 'Cobrando' ? 'paying' : 'closed', Math.round(x.valor),
+        // día del mes (la fecha viene en UTC: un cierre de las 11 pm del último día cae en el mes siguiente → último día)
+        x.fecha.slice(0, 7) === mes ? Number(x.fecha.slice(8, 10)) : x.fecha < mes ? 1 : nDias,
     ]);
 
     // 7) el forecast: operaciones que siguen vivas (oferta, oferta aceptada, contrato) y se crearon en el mes. La fuente es
@@ -193,7 +206,7 @@ async function calcularMes(mes: string): Promise<MesCubo> {
 export async function mesCubo(mes: string, fresco = false): Promise<MesCubo> {
     if (fresco) return calcularMes(mes);
     const enCurso = mes >= mesActual();
-    return unstable_cache(() => calcularMes(mes), ['portales-anual-mes-v4', mes], { revalidate: enCurso ? 1800 : 43200, tags: ['portales-anual'] })();
+    return unstable_cache(() => calcularMes(mes), ['portales-anual-mes-v6', mes], { revalidate: enCurso ? 1800 : 43200, tags: ['portales-anual'] })();
 }
 
 // ── inventario publicado en Pulppo por mes ────────────────────────────────────────────────────────
@@ -237,7 +250,14 @@ export async function inventarioMeses(meses: string[], fresco = false): Promise<
 
 // ── inversión por mes y canal (Sheet «Investment Strategy» + deal de MeLi) ────────────────────────
 /** inversión de cada mes por clave de canal del Sheet (i24, i24nura, i24premier, meli, facebook, …). null = mes sin cargar. */
-export interface InversionMeses { meses: Record<string, { porCanal: Record<string, number | null>; faltante: boolean; copiaDe?: string }> }
+export interface InversionMeses { meses: Record<string, { porCanal: Record<string, number | null>; faltante: boolean; copiaDe?: string; fijada?: boolean }> }
+/** Inversión ACORDADA por mes (Ale, 9-dic-2026: «la tienes bien clara… la dejamos fijada»). Se usa en los meses que el Sheet
+ *  no tiene o trae copiados de otro mes (sep-2026 en adelante). Sin IVA, como el Sheet. MeLi NO va aquí: sale del deal
+ *  (facturado ago–nov, paquete de $57,009 desde dic). i24 = bolsa de elevados + simples (el Premier de DH va dentro de la bolsa). */
+export const INVERSION_ACORDADA: Record<string, number> = {
+    i24: 589_440, i24nura: 38_910, i24premier: 0, easybroker: 1_990, cyt: 4_917, doorvel: 708, facebook: 16_282,
+    propiedades: 0, lamudi: 0, ads: 0, otros: 0,
+};
 export async function inversionPorMes(meses: string[]): Promise<InversionMeses> {
     const { inversionRango } = await import('./inversion');
     const out: InversionMeses['meses'] = {};
@@ -247,6 +267,10 @@ export async function inversionPorMes(meses: string[]): Promise<InversionMeses> 
         // «Noviembre» de 2026. Antes de 2026 no hay fuente: sin dato.
         if (m < '2026-01') { out[m] = { porCanal: {}, faltante: true }; return; }
         const r = await inversionRango([m]);
+        if (m >= '2026-09' && (r.faltantes.length > 0 || r.copiados.length > 0)) {
+            out[m] = { porCanal: { ...INVERSION_ACORDADA, meli: r.porCanal.meli ?? null }, faltante: r.porCanal.meli == null, fijada: true };
+            return;
+        }
         out[m] = { porCanal: r.porCanal, faltante: r.faltantes.length > 0, ...(r.copiados.length ? { copiaDe: r.copiados[0][1] } : {}) };
     }));
     return { meses: out };
@@ -254,8 +278,10 @@ export async function inversionPorMes(meses: string[]): Promise<InversionMeses> 
 
 // ── cobertura del inventario publicado HOY ────────────────────────────────────────────────────────
 /** inmobiliaria · operación · tipo de inmueble · propiedades · con ≥1 lead 30 d · 60 d · 90 d · leads 30 d · 60 d · 90 d ·
- *  zombies (publicada hace 30+ días y sin ningún lead en 30 días) */
-export type CobFila = [string, 's' | 'r' | '', string, number, number, number, number, number, number, number, number];
+ *  zombies (publicada hace 30+ días y sin ningún lead en 30 días) · y los zombies por motivo visible sin el scoring (v2, dic-2026):
+ *  no se muestra (no difundida o fuera de línea en todo) · ficha débil (< 10 fotos o calidad i24 < 80) · casi nadie la ve (vistas
+ *  i24 < la mitad del mercado) · resto (se muestra y la ficha está bien: precio, demanda o el asesor → el detalle por inmobiliaria) */
+export type CobFila = [string, 's' | 'r' | '', string, number, number, number, number, number, number, number, number, number, number, number, number];
 export interface CoberturaView { generado: string; filas: CobFila[] }
 async function calcularCobertura(): Promise<CoberturaView> {
     const db = await getDb();
@@ -273,7 +299,10 @@ async function calcularCobertura(): Promise<CoberturaView> {
     }
     const acc = new Map<string, CobFila>();
     for await (const p of db.collection('properties').find({ 'status.last': 'published' },
-        { projection: { 'company._id': 1, 'listing.operation': 1, type: 1, 'status.history.status': 1, 'status.history.timestamp': 1, 'status.history.date': 1, 'status.history.createdAt': 1 } })) {
+        { projection: { 'company._id': 1, 'listing.operation': 1, 'listing.publishOnPortals': 1, type: 1, 'status.history.status': 1, 'status.history.timestamp': 1, 'status.history.date': 1, 'status.history.createdAt': 1,
+            nfotos: { $size: { $ifNull: ['$pictures', []] } }, 'portals.inmuebles24.status': 1, 'portals.inmuebles24.type': 1, 'portals.inmuebles24.quality': 1,
+            'portals.inmuebles24.performance.views': 1, 'portals.mercadolibre.status': 1, 'portals.mercadolibre.type': 1, 'portals.propiedadesDotCom.status': 1,
+            'portals.casasyterrenos.status': 1, 'portals.easybroker.status': 1 } })) {
         const inmo = nombreDe.get(String(dig(p, 'company', '_id') ?? ''));
         if (!inmo) continue;
         const op = opDe(dig(p, 'listing', 'operation'));
@@ -287,16 +316,26 @@ async function calcularCobertura(): Promise<CoberturaView> {
         const n = (d: number) => ts.filter((t) => t >= ahora - d * DIA).length;
         const l30 = n(30), l60 = n(60), l90 = ts.length;
         const k = `${inmo}|${op}|${tipo}`;
-        const f = acc.get(k) ?? acc.set(k, [inmo, op, tipo, 0, 0, 0, 0, 0, 0, 0, 0]).get(k)!;
+        const f = acc.get(k) ?? acc.set(k, [inmo, op, tipo, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).get(k)!;
         f[3] += 1;
         if (l30) f[4] += 1; if (l60) f[5] += 1; if (l90) f[6] += 1;
         f[7] += l30; f[8] += l60; f[9] += l90;
-        if (!l30 && desde != null && desde <= ahora - 30 * DIA) f[10] += 1;
+        if (!l30 && desde != null && desde <= ahora - 30 * DIA) {
+            f[10] += 1;
+            const po = (p.portals ?? {}) as Record<string, Document>;
+            const on = (x?: Document) => !!x && ['ONLINE', 'PUBLISHED'].includes(String(x.status ?? '').toUpperCase()) && String(x.type ?? '').toUpperCase() !== 'OFFLINE';
+            const muestra = dig(p, 'listing', 'publishOnPortals') !== false && ['inmuebles24', 'mercadolibre', 'propiedadesDotCom', 'casasyterrenos', 'easybroker'].some((x) => on(po[x]));
+            const q = po.inmuebles24?.quality, vl = dig(po.inmuebles24 ?? {}, 'performance', 'views', 'listing'), vm = dig(po.inmuebles24 ?? {}, 'performance', 'views', 'market');
+            if (!muestra) f[11] += 1;
+            else if (Number(p.nfotos ?? 0) < 10 || (typeof q === 'number' && q < 80)) f[12] += 1;
+            else if (typeof vl === 'number' && typeof vm === 'number' && vm > 0 && vl < vm / 2) f[13] += 1;
+            else f[14] += 1;
+        }
     }
     return { generado: new Date().toISOString(), filas: [...acc.values()] };
 }
 /** Cobertura de hoy (caché 6 h). */
 export async function coberturaView(fresco = false): Promise<CoberturaView> {
     if (fresco) return calcularCobertura();
-    return unstable_cache(() => calcularCobertura(), ['portales-anual-cob-v1'], { revalidate: 21600, tags: ['portales-anual'] })();
+    return unstable_cache(() => calcularCobertura(), ['portales-anual-cob-v2'], { revalidate: 21600, tags: ['portales-anual'] })();
 }

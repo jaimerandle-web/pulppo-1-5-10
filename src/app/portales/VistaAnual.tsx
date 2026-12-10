@@ -22,8 +22,9 @@ import {
 } from '@/lib/portales/focos';
 import {
     BLK, YEL, GRY, LGT, RED, SEA, R, f0, money, pc, Spark, Delta, Tile, H2, ListaFocos, SALIENDO, tip,
-    Cargando, ejeMes, Grafica, ejes, marcaPeriodo, PorCanalChart, type Ctx, type Opcion,
+    Cargando, ejeMes, Grafica, ejes, marcaPeriodo, PorCanalChart, TablaOrden, type Ctx, type Opcion,
 } from './piezas';
+import SinLeads from './SinLeads';
 
 export type VistaA = 'dashboard' | 'tablero' | 'portal' | 'inmos' | 'publicacion';
 
@@ -683,6 +684,8 @@ function Barra({ partes, total, alto = 14 }: { partes: Array<{ v: number; c: str
 }
 
 function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Filtro }) {
+    const [diag, setDiag] = useState<{ inmo: string; dest: boolean } | null>(null);
+    const [verSinLead, setVerSinLead] = useState(false);
     if (!pub) return <div style={{ padding: '40px 0', textAlign: 'center', color: '#777', fontSize: 13 }}>Revisando qué está publicado en cada portal…</div>;
     const iset = filtro.inmos ? new Set(filtro.inmos) : null;
     const portalesVis = Object.keys(NIVELES).filter((p) => !filtro.portales.length || filtro.portales.includes(PORTAL_PUB[p]));
@@ -732,6 +735,33 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
     tabla.sort((a, b) => hueco(b) - hueco(a));
     const huecoTotal = tabla.reduce((a, r) => a + hueco(r), 0);
 
+    // ── ¿por qué no se usa lo contratado? (Ale, 9-dic-2026: «si no estamos aprovechando X avisos, necesito saber por qué») ──
+    const precioN = (n: string) => plan.precios[n] ?? plan.precios[n.replace(' ZD', '')] ?? 0;
+    const invDe = new Map(pub.inventario);
+    const offMotivo = (n: string, portal: string) => off.filter((f) => f[0] === n && f[1] === portal).sort((a, b) => b[4] - a[4]).slice(0, 2).map((f) => `${f[4]} ${f[2].toLowerCase()}`).join('; ');
+    /** por inmobiliaria: lugares asignados sin usar en `niveles` de `portal`, con su $ y el porqué */
+    const huecos = (portal: string, niveles: string[], pesos: (nivel: string) => number) => [...porInmo.entries()].map(([n, m]) => {
+        let falta = 0, sobra = 0, $ = 0;
+        for (const nv of niveles) { const x = m[`${portal}|${nv}`]; if (!x) continue; const d = x.cupo - x.pub; if (d > 0) { falta += d; $ += d * pesos(nv); } else sobra -= d; }
+        const caidos = off.filter((f) => f[0] === n && f[1] === portal).reduce((a, f) => a + f[4], 0);
+        const inv = invDe.get(n) ?? 0;
+        const cupoT = niveles.reduce((a, nv) => a + (m[`${portal}|${nv}`]?.cupo ?? 0), 0);
+        const porque = caidos ? `${caidos} avisos caídos en ${portal === 'Inmuebles24' ? 'i24' : 'MeLi'} (${offMotivo(n, portal)})`
+            : inv < cupoT ? `no le alcanza el inventario: ${inv} publicadas para ${cupoT} lugares`
+            : 'tiene inventario y no hay caídos: falta subirlos de nivel (o el motor no los eligió)';
+        return { n, falta, sobra, $, porque };
+    }).filter((x) => x.falta > 0).sort((a, b) => b.$ - a.$ || b.falta - a.falta);
+    const hI24 = huecos('Inmuebles24', ELEVADOS, precioN);
+    const asignadoI24 = ELEVADOS.reduce((a, n) => a + tot('Inmuebles24', [n]).cupo * precioN(n), 0) + usadoPremier;
+    const sobraI24 = [...porInmo.values()].reduce((a, m) => a + ELEVADOS.reduce((b, n) => { const x = m[`Inmuebles24|${n}`]; return b + (x && x.pub > x.cupo ? (x.pub - x.cupo) * precioN(n) : 0); }, 0), 0);
+    const hOP = huecos('MercadoLibre', ['Oro Premium'], () => 1);
+    const hSimple = huecos('Inmuebles24', ['Simple'], () => 1);
+    const destSinLead = [...porInmo.entries()].map(([n, m]) => {
+        const g2 = (ks: string[]) => ks.reduce((a, kk) => a + ((m[kk]?.pub ?? 0) - (m[kk]?.lead ?? 0)), 0);
+        return { n, sd: g2(['Inmuebles24|Súper destacado', 'Inmuebles24|Súper destacado ZD']), d: g2(['Inmuebles24|Destacado', 'Inmuebles24|Destacado ZD']), op: g2(['MercadoLibre|Oro Premium']),
+            pub: ['Inmuebles24|Súper destacado', 'Inmuebles24|Súper destacado ZD', 'Inmuebles24|Destacado', 'Inmuebles24|Destacado ZD', 'MercadoLibre|Oro Premium'].reduce((a, kk) => a + (m[kk]?.pub ?? 0), 0) };
+    }).map((x) => ({ ...x, t: x.sd + x.d + x.op })).filter((x) => x.t > 0);
+
     // ── 4. caídos por motivo ──
     const motivos = new Map<string, { portal: string; motivo: string; quien: string; n: number }>();
     for (const f of off) { const k = `${f[1]}|${f[2]}`; const x = motivos.get(k) ?? motivos.set(k, { portal: f[1], motivo: f[2], quien: f[3], n: 0 }).get(k)!; x.n += f[4]; }
@@ -739,6 +769,14 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
 
     const th: CSSProperties = { textAlign: 'right', padding: '7px 8px', borderBottom: `1px solid ${BLK}`, fontSize: 9.5, textTransform: 'uppercase', letterSpacing: '.4px', color: '#666', whiteSpace: 'nowrap' };
     const td: CSSProperties = { padding: '7px 8px', borderBottom: `1px solid ${LGT}`, textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', fontSize: 12 };
+    const pctUso = (x: { cupo: number; pub: number }) => (x.cupo ? x.pub / x.cupo : x.pub ? 9 : null);
+    const porqueCelda = (n: string, portal: string, x: { cupo: number; pub: number }, caidos: number) => {
+        if (!x.cupo && !x.pub) return 'Sin cupo asignado';
+        const d = x.cupo - x.pub;
+        if (d <= 0) return d < 0 ? `${x.pub} en línea con ${x.cupo} asignados: ${-d} de más` : 'Usa todo su cupo';
+        const inv = invDe.get(n) ?? 0;
+        return `${x.pub} en línea de ${x.cupo} asignados: faltan ${d}. ` + (caidos ? `Tiene ${caidos} avisos caídos en ${portal} (${offMotivo(n, portal)}).` : inv < x.cupo ? `Sólo tiene ${inv} propiedades publicadas.` : 'Tiene inventario y no hay caídos: no se han subido a ese nivel.');
+    };
     const uso = (x: { cupo: number; pub: number }) => {
         if (!x.cupo && !x.pub) return <span style={{ color: GRY }}>—</span>;
         const u = x.cupo ? Math.round((100 * x.pub) / x.cupo) : null;
@@ -767,9 +805,25 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
                             <span>{money(Math.abs(libre))}{libre > 0 && precio('Súper destacado') ? ` ≈ ${Math.floor(libre / precio('Súper destacado'))} súper destacados` : ''}</span>
                         </div>
                     </div>
+                    {libre > 0 && (
+                        <PorQue titulo="¿Por qué no se usa?" items={[
+                            ...(bolsa - asignadoI24 > 0 ? [`${money(bolsa - asignadoI24)} de la bolsa no está asignado a ninguna inmobiliaria en el tool (lo asignado suma ${money(asignadoI24)}).`] : [`Lo asignado en el tool (${money(asignadoI24)}) cubre la bolsa: lo que sobra son lugares asignados que no están en línea.`]),
+                            `${money(hI24.reduce((a, x) => a + x.$, 0))} son lugares asignados que no están en línea (${f0(hI24.reduce((a, x) => a + x.falta, 0))} avisos en ${hI24.length} inmobiliarias):`,
+                            ...hI24.slice(0, 8).map((x) => <span key={x.n}>· <b>{x.n}</b>: {x.falta} sin usar ({money(x.$)}) — {x.porque}</span>),
+                            ...(hI24.length > 8 ? [`· y ${hI24.length - 8} inmobiliarias más (tabla «Uso del cupo», abajo).`] : []),
+                            ...(sobraI24 > 0 ? [`Al revés, ${money(sobraI24)} se usan de más en inmobiliarias que tienen más destacados en línea que su cupo.`] : []),
+                        ]} />
+                    )}
                     <div style={{ borderTop: `1px solid ${LGT}`, marginTop: 8, paddingTop: 8, fontSize: 11.5 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Simples (paquete aparte)</span><b>{f0(simplesNuestros)} de {f0(plan.simplesI24)} · {plan.simplesI24 ? Math.round((100 * simplesNuestros) / plan.simplesI24) : '—'}%</b></div>
                         <div style={{ marginTop: 4 }}><Barra alto={8} total={Math.max(plan.simplesI24 ?? 0, simplesNuestros)} partes={[{ v: simplesNuestros, c: PORTAL.i24.color, t: 'en línea' }, { v: Math.max(0, (plan.simplesI24 ?? 0) - simplesNuestros), c: YEL, t: 'sin usar' }]} /></div>
+                        {(plan.simplesI24 ?? 0) > simplesNuestros && (
+                            <PorQue titulo="¿Por qué no se usan?" items={[
+                                `Asignados en el tool: ${f0(tot('Inmuebles24', ['Simple']).cupo)} de ${f0(plan.simplesI24)} contratados${(plan.simplesI24 ?? 0) > tot('Inmuebles24', ['Simple']).cupo ? ` → ${f0((plan.simplesI24 ?? 0) - tot('Inmuebles24', ['Simple']).cupo)} no están repartidos a nadie` : ''}.`,
+                                `Asignados que no están en línea: ${f0(hSimple.reduce((a, x) => a + x.falta, 0))} en ${hSimple.length} inmobiliarias. Los más grandes:`,
+                                ...hSimple.slice(0, 6).map((x) => <span key={x.n}>· <b>{x.n}</b>: {x.falta} — {x.porque}</span>),
+                            ]} />
+                        )}
                     </div>
                     {propias.length > 0 && (
                         <div style={{ fontSize: 10.5, color: '#888', marginTop: 8, lineHeight: 1.4 }}>
@@ -792,6 +846,13 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
                                 ? <>Nos pasamos por <b>{f0(opMeli - plan.oroPremiumMeli)} Oro Premium</b> del paquete. Asignados en el tool: {f0(tot('MercadoLibre', ['Oro Premium']).cupo)}.</>
                                 : 'Se usan todos los Oro Premium incluidos.'}
                     </div>
+                    {plan.oroPremiumMeli != null && opMeli < plan.oroPremiumMeli && (
+                        <PorQue titulo="¿Por qué no se usan?" items={[
+                            ...(plan.oroPremiumMeli > tot('MercadoLibre', ['Oro Premium']).cupo ? [`${f0(plan.oroPremiumMeli - tot('MercadoLibre', ['Oro Premium']).cupo)} no están asignados a nadie en el tool.`] : []),
+                            `${f0(hOP.reduce((a, x) => a + x.falta, 0))} asignados no están en línea:`,
+                            ...hOP.slice(0, 6).map((x) => <span key={x.n}>· <b>{x.n}</b>: {x.falta} — {x.porque}</span>),
+                        ]} />
+                    )}
                     {plan.publicacionesMeli != null && (
                         <div style={{ borderTop: `1px solid ${LGT}`, marginTop: 8, paddingTop: 8, fontSize: 11.5 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Publicaciones (todos los niveles)</span><b>{f0(pubMeli)} de {f0(plan.publicacionesMeli)} · {Math.round((100 * pubMeli) / plan.publicacionesMeli)}%</b></div>
@@ -805,8 +866,25 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
             <div className="va-grid" style={{ marginBottom: 12 }}>
                 <Tile label="Propiedades publicadas en Pulppo" value={f0(inventario)} nota="Foto de hoy" />
                 <Tile label="Lugares asignados sin usar" value={f0(huecoTotal)} nota="Suma por inmobiliaria de (asignado − en línea) en súper destacado, destacado y Oro Premium" />
-                <Tile label="Destacados sin un lead" value={f0((['Súper destacado ZD', 'Súper destacado', 'Destacado ZD', 'Destacado'].map((n) => tot('Inmuebles24', [n])).concat([tot('MercadoLibre', ['Oro Premium'])])).reduce((a, x) => a + (x.pub - x.lead), 0))} nota="En línea pero sin ningún lead en 30 días" />
+                <div onClick={() => setVerSinLead((x) => !x)} style={{ cursor: 'pointer' }} title="Clic para ver por inmobiliaria y por qué">
+                    <Tile label="Destacados sin un lead" value={f0((['Súper destacado ZD', 'Súper destacado', 'Destacado ZD', 'Destacado'].map((n) => tot('Inmuebles24', [n])).concat([tot('MercadoLibre', ['Oro Premium'])])).reduce((a, x) => a + (x.pub - x.lead), 0))}
+                        nota={`En línea pero sin ningún lead en 30 días · ${verSinLead ? 'ocultar' : 'clic para ver quién y por qué'}`} />
+                </div>
             </div>
+            {diag && <SinLeads inmo={diag.inmo} soloNiveles={diag.dest ? ['Súper destacado', 'Destacado'] : undefined} onClose={() => setDiag(null)} />}
+            {verSinLead && (
+                <div style={{ marginBottom: 14 }}>
+                    <TablaOrden rows={destSinLead} keyOf={(x) => x.n} orden0="t" minWidth={720}
+                        cols={[
+                            { k: 'n', label: 'Inmobiliaria', left: true, v: (x) => x.n, cell: (x) => <b>{x.n}</b> },
+                            { k: 't', label: 'Destacados sin lead', v: (x) => x.t, td: () => ({ fontWeight: 700 }) },
+                            { k: 'pct', label: '% de sus destacados', v: (x) => (x.pub ? Math.round((100 * x.t) / x.pub) : null), cell: (x) => (x.pub ? `${Math.round((100 * x.t) / x.pub)}% de ${x.pub}` : '—') },
+                            { k: 'sd', label: 'i24 súper dest.', v: (x) => x.sd }, { k: 'd', label: 'i24 destacado', v: (x) => x.d }, { k: 'op', label: 'MeLi Oro Premium', v: (x) => x.op },
+                            { k: 'diag', label: '', v: () => null, cell: (x) => <button onClick={() => setDiag({ inmo: x.n, dest: true })} style={{ border: `1px solid ${BLK}`, background: '#fff', borderRadius: R, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, fontWeight: 700 }}>¿Por qué? →</button> },
+                        ]} />
+                </div>
+            )}
+
             <div className="va-cards" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))' }}>
                 {portalesVis.map((p) => {
                     const niveles = NIVELES[p].filter((n) => { const t = tot(p, [n]); return t.cupo || t.pub; });
@@ -864,31 +942,41 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
                 ))}
             </div>
 
-            <H2 sub="En línea / asignado. Rojo = usa menos del 70% de su cupo. Súper destacado y destacado incluyen sus zona demand (y el Premier). Ordenadas por lugares asignados sin usar.">Uso del cupo por inmobiliaria</H2>
-            <div className="va-scroll">
-                <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 780 }}>
-                    <thead><tr>
-                        <th style={{ ...th, textAlign: 'left' }}>Inmobiliaria</th>
-                        <th style={th}>i24 súper dest.</th><th style={th}>i24 destacado</th><th style={th}>i24 simple</th><th style={th}>i24 caídos</th>
-                        <th style={th}>MeLi Oro Premium</th><th style={th}>MeLi Plata</th><th style={th}>MeLi caídos</th>
-                    </tr></thead>
-                    <tbody>
-                        {tabla.map((r) => (
-                            <tr key={r.n}>
-                                <td style={{ ...td, textAlign: 'left', fontWeight: 700, whiteSpace: 'normal' }}>{r.n}</td>
-                                <td style={td}>{uso(r.sd)}</td><td style={td}>{uso(r.d)}</td><td style={td}>{uso(r.s)}</td>
-                                <td style={{ ...td, color: r.off24 ? RED : GRY }}>{r.off24 || '—'}</td>
-                                <td style={td}>{uso(r.op)}</td><td style={td}>{uso(r.pl)}</td>
-                                <td style={{ ...td, color: r.offMl ? RED : GRY }}>{r.offMl || '—'}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
+            <H2 sub={<>Cada celda = <b>en línea / asignado</b> en el tool. El color dice qué tanto usa su cupo:{' '}
+                <b style={{ color: RED }}>rojo</b> = usa menos del 70% (pagamos lugares que no se están usando) ·{' '}
+                <b style={{ color: SEA }}>verde</b> = entre 70% y 105% · <b style={{ color: '#8A6D00' }}>dorado</b> = tiene más en línea de lo que se le asignó ·{' '}
+                <span style={{ color: GRY }}>—</span> = sin cupo. Pasa el cursor por una celda para ver por qué. Súper destacado y destacado incluyen sus zona demand (y el Premier). Clic en un encabezado para ordenar.</>}>Uso del cupo por inmobiliaria</H2>
+            <TablaOrden rows={tabla} keyOf={(r) => r.n} orden0="hueco" minWidth={900}
+                cols={[
+                    { k: 'n', label: 'Inmobiliaria', left: true, v: (r) => r.n, cell: (r) => <b>{r.n}</b> },
+                    { k: 'hueco', label: 'Lugares sin usar', title: 'Asignado − en línea en súper destacado, destacado y Oro Premium', v: (r) => hueco(r), td: (r) => (hueco(r) ? { color: RED, fontWeight: 700 } : { color: GRY }) },
+                    { k: 'sd', label: 'i24 súper dest.', v: (r) => pctUso(r.sd), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.sd, r.off24)}>{uso(r.sd)}</span> },
+                    { k: 'd', label: 'i24 destacado', v: (r) => pctUso(r.d), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.d, r.off24)}>{uso(r.d)}</span> },
+                    { k: 's', label: 'i24 simple', v: (r) => pctUso(r.s), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.s, r.off24)}>{uso(r.s)}</span> },
+                    { k: 'off24', label: 'i24 caídos', v: (r) => r.off24, cell: (r) => <span title={offMotivo(r.n, 'Inmuebles24')}>{r.off24 || '—'}</span>, td: (r) => ({ color: r.off24 ? RED : GRY }) },
+                    { k: 'op', label: 'MeLi Oro Premium', v: (r) => pctUso(r.op), cell: (r) => <span title={porqueCelda(r.n, 'MercadoLibre', r.op, r.offMl)}>{uso(r.op)}</span> },
+                    { k: 'pl', label: 'MeLi Plata', v: (r) => pctUso(r.pl), cell: (r) => <span title={porqueCelda(r.n, 'MercadoLibre', r.pl, r.offMl)}>{uso(r.pl)}</span> },
+                    { k: 'offMl', label: 'MeLi caídos', v: (r) => r.offMl, cell: (r) => <span title={offMotivo(r.n, 'MercadoLibre')}>{r.offMl || '—'}</span>, td: (r) => ({ color: r.offMl ? RED : GRY }) },
+                    { k: 'diag', label: '', v: () => null, cell: (r) => <button onClick={() => setDiag({ inmo: r.n, dest: false })} style={{ border: `1px solid ${LGT}`, background: '#fff', borderRadius: R, padding: '3px 8px', cursor: 'pointer', fontFamily: 'inherit', fontSize: 11 }} title="Sus propiedades sin leads y por qué">Sin leads →</button> },
+                ]} />
             <div style={{ fontSize: 10.5, color: '#888', marginTop: 8, lineHeight: 1.5 }}>
                 Asignado = lo que dice el tool de asignación de avisos (registro más reciente por inmobiliaria y portal). En línea = propiedad publicada en
                 Pulppo con el aviso activo en ese nivel. Plan contratado y precios de lista: hoja «Calculadora». Foto calculada {new Date(pub.generado).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' })}.
             </div>
+        </div>
+    );
+}
+
+/** «¿Por qué?» desplegable (también como tooltip al pasar el cursor) */
+function PorQue({ titulo, items }: { titulo: string; items: React.ReactNode[] }) {
+    const [abierto, setAbierto] = useState(false);
+    const plano = items.map((x) => (typeof x === 'string' ? x : '')).filter(Boolean).join('\n');
+    return (
+        <div style={{ marginTop: 8, fontSize: 11.5 }}>
+            <button onClick={() => setAbierto((x) => !x)} title={plano} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 11.5, fontWeight: 700, color: '#8A6D00', textDecoration: 'underline' }}>
+                {titulo} {abierto ? '▴' : '▾'}
+            </button>
+            {abierto && <div style={{ marginTop: 6, lineHeight: 1.5, color: '#444', display: 'grid', gap: 3 }}>{items.map((x, i) => <div key={i}>{x}</div>)}</div>}
         </div>
     );
 }

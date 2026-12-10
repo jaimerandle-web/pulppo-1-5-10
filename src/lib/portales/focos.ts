@@ -52,11 +52,13 @@ const PORTAL_DE_FUENTE = new Map(PORTALES.flatMap((p) => p.fuentes.map((f) => [f
 export interface Filtro { portales: string[]; inmos: string[] | null; op: 'todas' | 'sale' | 'rent' }
 export interface Agg {
     leads: number; hor: number; r1h: number; resp: number; vis: number; ofe: number; clo: number; minSum: number; minN: number;
+    /** ventana fija desde el lead: visitó en ≤30 días, ofertó / cerró en ≤90 días (cubo v5) */
+    vis30: number; ofe90: number; clo90: number;
     venta: number; renta: number;
     cierres: number; regalia: number; comision: number; valor: number; inventario: number | null;
 }
-export const vacio = (): Agg => ({ leads: 0, hor: 0, r1h: 0, resp: 0, vis: 0, ofe: 0, clo: 0, minSum: 0, minN: 0, venta: 0, renta: 0, cierres: 0, regalia: 0, comision: 0, valor: 0, inventario: null });
-const SUMABLES = ['leads', 'hor', 'r1h', 'resp', 'vis', 'ofe', 'clo', 'minSum', 'minN', 'venta', 'renta', 'cierres', 'regalia', 'comision', 'valor'] as const;
+export const vacio = (): Agg => ({ leads: 0, hor: 0, r1h: 0, resp: 0, vis: 0, ofe: 0, clo: 0, minSum: 0, minN: 0, vis30: 0, ofe90: 0, clo90: 0, venta: 0, renta: 0, cierres: 0, regalia: 0, comision: 0, valor: 0, inventario: null });
+const SUMABLES = ['leads', 'hor', 'r1h', 'resp', 'vis', 'ofe', 'clo', 'minSum', 'minN', 'vis30', 'ofe90', 'clo90', 'venta', 'renta', 'cierres', 'regalia', 'comision', 'valor'] as const;
 const opOk = (o: string, f: Filtro) => f.op === 'todas' || (f.op === 'sale' ? o === 's' : o === 'r');
 
 export function agregarCeldas(celdas: CeldaMes[], f: Filtro, por?: (c: CeldaMes) => string): Map<string, Agg> {
@@ -71,6 +73,7 @@ export function agregarCeldas(celdas: CeldaMes[], f: Filtro, por?: (c: CeldaMes)
         const a = out.get(k) ?? out.set(k, vacio()).get(k)!;
         a.leads += c[3]; a.hor += c[4]; a.r1h += c[5]; a.resp += c[6]; a.vis += c[7]; a.ofe += c[8]; a.clo += c[9];
         a.minSum += c[10] ?? 0; a.minN += c[11] ?? 0;
+        a.vis30 += c[12] ?? 0; a.ofe90 += c[13] ?? 0; a.clo90 += c[14] ?? 0;
         if (c[2] === 's') a.venta += c[3]; else if (c[2] === 'r') a.renta += c[3];
     }
     return out;
@@ -96,6 +99,39 @@ export function agregarCierres(cierres: CierreMes[], f: Filtro, por?: (c: Cierre
 }
 export const portalDeFuente = (f: string) => PORTAL_DE_FUENTE.get(f) ?? null;
 
+/** leads y cierres de un mes HASTA el día `dia` (incluido): para comparar el mes en curso «al mismo día» */
+export function hastaDia(celdas: CeldaMes[], cierres: CierreMes[], f: Filtro, dia: number): { leads: number; cierres: number; regalia: number } {
+    let leads = 0;
+    const pset = f.portales.length ? new Set(f.portales) : null;
+    const iset = f.inmos ? new Set(f.inmos) : null;
+    for (const c of celdas) {
+        if (pset && !pset.has(portalDeCanal(c[0]))) continue;
+        if (iset && !iset.has(c[1])) continue;
+        if (!opOk(c[2], f)) continue;
+        const d = c[15];
+        if (!d) return { leads: NaN, cierres: NaN, regalia: NaN }; // cubo viejo, sin días
+        for (let i = 0; i < Math.min(dia, d.length); i++) leads += d[i];
+    }
+    let n = 0, reg = 0;
+    for (const [, a] of agregarCierres(cierres.filter((x) => (x[8] ?? 99) <= dia), f)) { n += a.n; reg += a.regalia; }
+    return { leads, cierres: n, regalia: reg };
+}
+
+/** leads por DÍA (fecha YYYY-MM-DD hora México) de un mes, repartidos por `por` */
+export function leadsPorDia(mes: string, celdas: CeldaMes[], f: Filtro, por: (c: CeldaMes) => string): Array<{ dia: string; k: string; n: number }> {
+    const out = new Map<string, number>();
+    const pset = f.portales.length ? new Set(f.portales) : null;
+    const iset = f.inmos ? new Set(f.inmos) : null;
+    for (const c of celdas) {
+        if (pset && !pset.has(portalDeCanal(c[0]))) continue;
+        if (iset && !iset.has(c[1])) continue;
+        if (!opOk(c[2], f)) continue;
+        const k = por(c);
+        (c[15] ?? []).forEach((n, i) => { if (n) { const kk = `${i}|${k}`; out.set(kk, (out.get(kk) ?? 0) + n); } });
+    }
+    return [...out.entries()].map(([kk, n]) => { const [i, k] = kk.split('|'); return { dia: `${mes}-${String(Number(i) + 1).padStart(2, '0')}`, k, n }; });
+}
+
 export function inventarioDe(inv: InvFila[] | undefined, f: Filtro): number | null {
     if (!inv) return null;
     const iset = f.inmos ? new Set(f.inmos) : null;
@@ -115,6 +151,10 @@ export const tasa = {
     lpp: (a: Agg) => (a.inventario ? Math.round((100 * a.leads) / a.inventario) / 100 : null),
     /** lead-to-close de la cohorte: de los leads, cuántos cerraron (con esa inmobiliaria) */
     l2c: (a: Agg) => (a.leads ? Math.round((10000 * a.clo) / a.leads) / 100 : null),
+    /** ventana fija: visitó en ≤30 días · ofertó en ≤90 · cerró en su ventana (venta ≤180, renta ≤90): comparables entre meses */
+    vis30: (a: Agg) => p1(a.vis30, a.leads),
+    ofe90: (a: Agg) => (a.leads ? Math.round((1000 * a.ofe90) / a.leads) / 10 : null),
+    l2c90: (a: Agg) => (a.leads ? Math.round((10000 * a.clo90) / a.leads) / 100 : null),
     /** minutos promedio a la 1ª respuesta (leads de 8 a 20, cada uno topado a 24 h) */
     minResp: (a: Agg) => (a.minN ? Math.round(a.minSum / a.minN) : null),
 };

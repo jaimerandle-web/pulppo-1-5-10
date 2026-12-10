@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { coberturaView, inventarioMeses, inversionPorMes, mesCubo, ultimosMeses } from '@/lib/portales/anual';
 import { publicacionView } from '@/lib/portales/publicacion';
+import { sinLeadsDe } from '@/lib/portales/sinLeads';
 
 // La vista nueva de /portales (nov-2026): el año mes a mes y la foto de publicación. Sólo equipo Pulppo (el
 // middleware no deja pasar a un master broker a /api/portales).
@@ -11,6 +12,7 @@ import { publicacionView } from '@/lib/portales/publicacion';
 //   ?view=publicacion           → cupo · publicados · con lead, por inmobiliaria × portal × nivel (hoy)
 //   ?view=inversion             → inversión de cada mes por canal (Sheet + deal de MeLi)
 //   ?view=cobertura             → inventario publicado hoy con ≥1 lead en 30/60/90 d, L/L y zombies
+//   ?view=sinleads&inmo=NOMBRE  → sus propiedades publicadas sin lead en 30 días, con el motivo (dic-2026)
 //   …&refresh=1                 → recalcula sin caché
 //
 // El navegador pide los 13 meses EN PARALELO: cada uno cabe solo en el maxDuration, y los cerrados viven 12 h en
@@ -35,6 +37,11 @@ export async function GET(req: Request) {
         if (view === 'publicacion') return NextResponse.json(await publicacionView(fresco));
         if (view === 'inversion') return NextResponse.json(await inversionPorMes(ultimosMeses()));
         if (view === 'cobertura') return NextResponse.json(await coberturaView(fresco));
+        if (view === 'sinleads') {
+            const inmo = u.searchParams.get('inmo') ?? '';
+            if (!inmo) return NextResponse.json({ error: 'falta inmo' }, { status: 400 });
+            return NextResponse.json(await sinLeadsDe(inmo));
+        }
         return NextResponse.json({ error: `vista inválida: ${view}` }, { status: 400 });
     } catch (e) {
         return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
