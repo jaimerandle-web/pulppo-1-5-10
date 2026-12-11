@@ -151,11 +151,11 @@ const TITULO_ERR_I24: Record<string, string> = {
 /**
  * El primer motivo que aplica, en este orden: publicada en Pulppo → «No difundir» → el error que dejó el motor
  * (lastError: cuenta bloqueada, regla de i24, franquicias Habi, sin stock, sin cupo) → la inmobiliaria (inactiva,
- * difusión de simples apagada, sin cupo o cupo en 0) → el motor la bajó sin decir por qué.
+ * difusión de simples apagada, sin cupo, cupo en 0 o cupo lleno) → el motor la bajó sin decir por qué.
  * Medido 11-dic-2026 en las publicadas fuera de i24: 682 cuenta bloqueada, 502 «No difundir», 137 desarrollos
  * (regla de i24), 88 difusión de simples apagada, 44 franquicias Habi, ~100 sin cupo configurado, 23 sin stock.
  */
-function razonI24De(P: Document, stKey: string, comp: Document | null, cupo: Document | null): RazonI24 | null {
+function razonI24De(P: Document, stKey: string, comp: Document | null, cupo: Document | null, enLineaI24: number | null): RazonI24 | null {
     const i24 = dig(P, 'portals', 'inmuebles24') as Document | undefined;
     const st = s(i24?.status).toUpperCase();
     if ((st === 'ONLINE' || st === 'PUBLISHED') && s(i24?.type).toUpperCase() !== 'OFFLINE') return null;
@@ -174,6 +174,8 @@ function razonI24De(P: Document, stKey: string, comp: Document | null, cupo: Doc
     if (!cupo) return { titulo: 'La inmobiliaria no tiene cupo configurado en i24', detalle: null, accion: 'Cargar su cupo en Tools (Cupos por inmobiliaria).' };
     const tiers = (cupo.tiers ?? {}) as Record<string, unknown>;
     if (!Object.values(tiers).some((v) => Number(v) > 0)) return { titulo: 'La inmobiliaria tiene cupo 0 en i24', detalle: null, accion: 'Si debe publicar, subir su cupo en Tools.' };
+    const totCupo = Object.values(tiers).reduce<number>((a, v) => a + (Number(v) || 0), 0);
+    if (enLineaI24 != null && enLineaI24 >= totCupo) return { titulo: 'La inmobiliaria ya usa todo su cupo de i24', detalle: `Tiene ${enLineaI24.toLocaleString('en-US')} propiedades en línea para un cupo de ${totCupo.toLocaleString('en-US')} en Tools: ésta no alcanzó lugar.`, accion: 'Subir su cupo en Tools o bajar de i24 una que no esté rindiendo.' };
     const hist = (i24?.history as Document[] | undefined) ?? [];
     return hist.length
         ? { titulo: 'El motor la bajó sin registrar motivo', detalle: 'No hay error ni regla que lo explique (suele ser una falla de sincronización con i24).', accion: 'Reportarla a tech con el código.' }
@@ -395,7 +397,8 @@ export async function expediente(idRaw: string): Promise<Expediente | null> {
         // el cupo guarda la compañía como texto (a veces ObjectId): el más reciente manda
         compOid ? db.collection('adassignmentcompanycupos').findOne({ portal: 'inmuebles24', company: { $in: [String(compOid), compOid] } }, { sort: { createdAt: -1 } }).catch(() => null) : null,
     ]);
-    const razonI24 = razonI24De(P, stKey, comp, cupo);
+    const enLineaI24 = compOid ? await db.collection('properties').countDocuments({ 'company._id': compOid, 'status.last': 'published', 'portals.inmuebles24.status': 'ONLINE', 'portals.inmuebles24.type': { $ne: 'OFFLINE' } }).catch(() => null) : null;
+    const razonI24 = razonI24De(P, stKey, comp, cupo, enLineaI24);
 
     // ── línea de tiempo ──
     const linea: Evento[] = [];
