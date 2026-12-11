@@ -139,6 +139,47 @@ export async function buscarPropiedad(raw: string): Promise<ResultadoBusqueda> {
     return { q: raw, interpretado: texto, coincidencias: [...vistos.values()], mercado };
 }
 
+// ── por qué no está en i24 ───────────────────────────────────────────────
+export interface RazonI24 { titulo: string; detalle: string | null; accion: string | null }
+const TITULO_ERR_I24: Record<string, string> = {
+    ACCOUNT_BLOCKED: 'La cuenta de i24 donde va el aviso está bloqueada',
+    EXCLUDED_BY_RULE: 'Inmuebles24 la excluyó por una de sus reglas',
+    NOT_PUBLISHED_IN_HABI: 'Regla de franquicias Habi: no está en el portal de Habi',
+    NO_PORTAL_STOCK: 'No hay lugar libre en las cuentas de i24',
+    NO_CUPO_CONFIG: 'La inmobiliaria no tiene cupo configurado en i24',
+};
+/**
+ * El primer motivo que aplica, en este orden: publicada en Pulppo → «No difundir» → el error que dejó el motor
+ * (lastError: cuenta bloqueada, regla de i24, franquicias Habi, sin stock, sin cupo) → la inmobiliaria (inactiva,
+ * difusión de simples apagada, sin cupo o cupo en 0) → el motor la bajó sin decir por qué.
+ * Medido 11-dic-2026 en las publicadas fuera de i24: 682 cuenta bloqueada, 502 «No difundir», 137 desarrollos
+ * (regla de i24), 88 difusión de simples apagada, 44 franquicias Habi, ~100 sin cupo configurado, 23 sin stock.
+ */
+function razonI24De(P: Document, stKey: string, comp: Document | null, cupo: Document | null): RazonI24 | null {
+    const i24 = dig(P, 'portals', 'inmuebles24') as Document | undefined;
+    const st = s(i24?.status).toUpperCase();
+    if ((st === 'ONLINE' || st === 'PUBLISHED') && s(i24?.type).toUpperCase() !== 'OFFLINE') return null;
+    if (stKey !== 'published') return { titulo: 'No está publicada en Pulppo', detalle: `Está ${(ESTATUS_PROP[stKey] ?? stKey).toLowerCase()}: sólo suben a portales las propiedades publicadas.`, accion: 'Publicarla en Pulppo.' };
+    if (dig(P, 'listing', 'publishOnPortals') === false) return { titulo: 'Marcada «No difundir en portales»', detalle: 'El asesor tiene activada esa casilla en la propiedad.', accion: 'Que el asesor la quite.' };
+    const le = i24?.lastError;
+    if (le) {
+        const code = typeof le === 'object' ? s((le as Document).code) : '';
+        const msg = typeof le === 'string' ? le : s((le as Document).message) || s((le as Document).detail);
+        const hint = typeof le === 'object' ? s((le as Document).hint) : '';
+        const det = typeof le === 'object' ? s((le as Document).detail) : '';
+        return { titulo: TITULO_ERR_I24[code] ?? 'Inmuebles24 la rechazó', detalle: [msg, det && det !== msg ? det : ''].filter(Boolean).join(' — ') || null, accion: hint || null };
+    }
+    if (comp && s(comp.status) && s(comp.status) !== 'active') return { titulo: 'La inmobiliaria está inactiva', detalle: 'El motor no publica propiedades de inmobiliarias inactivas.', accion: null };
+    if (comp?.diffusionSimple === false) return { titulo: 'La inmobiliaria tiene apagada la difusión en simples', detalle: 'Es una configuración de la inmobiliaria: así sus propiedades no suben a i24 como aviso simple.', accion: 'Si sí debe publicar en simples, pedir a tech que la active.' };
+    if (!cupo) return { titulo: 'La inmobiliaria no tiene cupo configurado en i24', detalle: null, accion: 'Cargar su cupo en Tools (Cupos por inmobiliaria).' };
+    const tiers = (cupo.tiers ?? {}) as Record<string, unknown>;
+    if (!Object.values(tiers).some((v) => Number(v) > 0)) return { titulo: 'La inmobiliaria tiene cupo 0 en i24', detalle: null, accion: 'Si debe publicar, subir su cupo en Tools.' };
+    const hist = (i24?.history as Document[] | undefined) ?? [];
+    return hist.length
+        ? { titulo: 'El motor la bajó sin registrar motivo', detalle: 'No hay error ni regla que lo explique (suele ser una falla de sincronización con i24).', accion: 'Reportarla a tech con el código.' }
+        : { titulo: 'Nunca se ha subido a i24', detalle: 'El motor no registró ningún intento ni error.', accion: 'Reportarla a tech con el código.' };
+}
+
 // ── expediente ───────────────────────────────────────────────────────────
 export interface PortalFila { portal: string; id: string | null; estatus: string | null; nivel: string | null; costoMes: number | null; url: string | null; error: string | null; nota: string | null }
 export interface OperacionFila {
@@ -163,6 +204,8 @@ export interface Expediente {
     contrato: { comision: number | null; ivaIncluido: boolean; estatus: string | null; exclusiva: { inicio: string; fin: string | null; vigente: boolean; firmada: boolean } | null; en1510: string | null };
     material: { fotos: number; video: boolean; tour: boolean; calidad: string | null };
     portales: PortalFila[];
+    /** por qué NO está en línea en Inmuebles24 (null = sí está) — Ale, 11-dic-2026 */
+    razonI24: RazonI24 | null;
     funnel: {
         vistas: number; leads: number; leadsUnicos: number; leads30: number; leads90: number; ultimoLead: string | null;
         porFuente: Array<{ fuente: string; n: number }>;
@@ -344,10 +387,15 @@ export async function expediente(idRaw: string): Promise<Expediente | null> {
     const cStatus = s(dig(P, 'contract', 'status')) || null;
 
     // ── duplicados y ortografía ──
-    const [duplicados, ortografia] = await Promise.all([
+    const compOid = dig(P, 'company', '_id');
+    const [duplicados, ortografia, comp, cupo] = await Promise.all([
         duplicadosDe(P).catch(() => [] as Duplicado[]),
         revisarAviso({ titulo: dig(P, 'listing', 'title') as string, descripcion: dig(P, 'listing', 'description') as string, calle: dig(P, 'address', 'street') }).catch(() => [] as ErrorOrto[]),
+        compOid ? db.collection('companies').findOne({ _id: compOid as ObjectId }, { projection: { status: 1, diffusionSimple: 1 } }).catch(() => null) : null,
+        // el cupo guarda la compañía como texto (a veces ObjectId): el más reciente manda
+        compOid ? db.collection('adassignmentcompanycupos').findOne({ portal: 'inmuebles24', company: { $in: [String(compOid), compOid] } }, { sort: { createdAt: -1 } }).catch(() => null) : null,
     ]);
+    const razonI24 = razonI24De(P, stKey, comp, cupo);
 
     // ── línea de tiempo ──
     const linea: Evento[] = [];
@@ -396,7 +444,7 @@ export async function expediente(idRaw: string): Promise<Expediente | null> {
         },
         material: { fotos: fotos.length, video: Boolean((P.videos as unknown[])?.length) || Boolean(dig(P, 'marketing', 'Video', 'videoUrl')), tour: Boolean(P.virtualTour),
             calidad: qs === 3 ? 'Alta' : qs === 2 ? 'Media' : qs === 1 ? 'Baja' : null },
-        portales,
+        portales, razonI24,
         funnel: {
             vistas: (vistasAgg[0]?.n as number) ?? 0, leads: leads.length, leadsUnicos: unicos.size, leads30: dentro(30), leads90: dentro(90), ultimoLead: iso(ultimo),
             porFuente: [...porFuente.entries()].map(([fuente, k]) => ({ fuente, n: k })).sort((a, b) => b.n - a.n),

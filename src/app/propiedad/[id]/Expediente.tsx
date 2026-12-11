@@ -129,6 +129,14 @@ export default function Expediente({ e }: { e: Exp }) {
                     {e.internalId && <div><div style={{ ...eyebrow, fontSize: 9 }}>Código Pulppo</div><Copiar v={e.internalId} /></div>}
                     <div><div style={{ ...eyebrow, fontSize: 9 }}>ID de Pulppo</div><Copiar v={e.id} /></div>
                 </div>
+                {e.razonI24 && (
+                    <div style={{ borderLeft: `4px solid ${RED}`, background: '#FBF3F1', padding: '10px 14px', borderRadius: R, marginBottom: 12, fontSize: 12.5, lineHeight: 1.5 }}>
+                        <div style={{ ...eyebrow, fontSize: 9, color: RED }}>¿Por qué no está en Inmuebles24?</div>
+                        <div style={{ fontWeight: 800, marginTop: 2 }}>{e.razonI24.titulo}</div>
+                        {e.razonI24.detalle && <div style={{ color: '#555' }}>{e.razonI24.detalle}</div>}
+                        {e.razonI24.accion && <div style={{ marginTop: 3 }}><b>Qué hacer:</b> {e.razonI24.accion}</div>}
+                    </div>
+                )}
                 <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 720 }}>
                         <thead><tr><th style={th}>Portal</th><th style={th}>Código</th><th style={th}>Estatus</th><th style={th}>Nivel</th><th style={th}>Costo/mes</th><th style={th}>Notas</th><th style={th}></th></tr></thead>
@@ -141,7 +149,7 @@ export default function Expediente({ e }: { e: Exp }) {
                                     <td style={td}>{p.nivel ?? '—'}</td>
                                     <td style={{ ...td, whiteSpace: 'nowrap' }}>{p.costoMes != null ? money(p.costoMes) : '—'}</td>
                                     <td style={{ ...td, fontSize: 11.5 }}>
-                                        {p.error && <div style={{ color: RED, fontWeight: 600 }}>⚠ {p.error}</div>}
+                                        {p.error && !(p.portal === 'Inmuebles24' && e.razonI24) && <div style={{ color: RED, fontWeight: 600 }}>⚠ {p.error}</div>}
                                         {p.nota && <div style={{ color: '#666' }}>{p.nota}</div>}
                                         {!p.error && !p.nota && '—'}
                                     </td>
