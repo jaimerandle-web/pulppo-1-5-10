@@ -242,7 +242,7 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
         mes: m.mes, i, a: S[i], s: serieOp.s[i], r: serieOp.r[i], dias: Math.floor((ahora - new Date(m.hasta).getTime()) / DIA),
     }));
     const invCanales = porCanal.reduce((a, f) => a + (f.inv ?? 0), 0);
-    const notaInversion = 'Inversión sin IVA: i24 = facturas de DRIDCO + paquete de simples de Degohouse; MeLi = facturado / paquete; Meta = campañas B2C (de su API, a la fecha); EasyBroker, Casas y Terrenos y Doorvel = lo acordado. Canales sin costo (Monopolio, Tokko, WhatsApp…) salen «sin costo».';
+    const notaInversion = 'Inversión sin IVA: i24 = facturas de DRIDCO + paquete de simples de Degohouse; MeLi = facturado / paquete; Meta = campañas B2C (de su API, a la fecha); NURA = desde diciembre, 40% de su regalía del mes (tope $38,910); EasyBroker, Casas y Terrenos y Doorvel = lo acordado. Canales sin costo (Monopolio, Tokko, WhatsApp…) salen «sin costo».';
     const colNombre: Col<Fila> = {
         k: 'nombre', label: dim === 'canal' ? 'Canal' : 'Inmobiliaria', left: true, v: (f) => f.nombre,
         cell: (f) => (

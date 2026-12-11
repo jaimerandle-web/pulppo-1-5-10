@@ -257,12 +257,20 @@ export interface InversionMeses { meses: Record<string, { porCanal: Record<strin
  *    · oct: IMI-623252 $421,386.03 + IMI-623249 $70,891.04 + IMI-623593 $15,000 + Degohouse $80,181 → $587,458
  *    · nov en adelante: $421,386 + $70,891 («$488k + $82k con IVA todos los meses», correo del 3-dic) + Degohouse $139,515.39
  *      c/IVA = $120,272 (subió en noviembre) → $612,549
- *  NURA = su línea del Sheet. Meta = campañas B2C de la cuenta (metaGasto.ts, a la fecha en el mes en curso). MeLi = el deal. */
+ *  NURA = su línea del Sheet ($38,910) hasta nov; desde dic, 40% de su regalía del mes (nuraReinversion). Meta = campañas B2C de la cuenta (metaGasto.ts, a la fecha en el mes en curso). MeLi = el deal. */
 const I24_ACORDADO: Array<[string, number]> = [['2026-09', 589_441], ['2026-10', 587_458], ['2026-11', 612_549]];
 const i24Acordado = (m: string) => [...I24_ACORDADO].reverse().find(([desde]) => m >= desde)?.[1] ?? 589_441;
 export const INVERSION_ACORDADA: Record<string, number> = {
     i24nura: 38_910, i24premier: 0, easybroker: 1_990, cyt: 4_917, doorvel: 708, propiedades: 0, lamudi: 0, ads: 0, otros: 0,
 };
+/** NURA desde dic-2026 (Ale, 11-dic): Pulppo sólo paga el 40% de su regalía como reinversión (tope: su paquete de i24).
+ *  Regalía del mes = la de los cierres del cubo donde NURA es vendedora o compradora (fecha de cierre, no corte de pago). */
+const NURA_DESDE = '2026-12', NURA_PCT = 0.4;
+async function nuraReinversion(m: string): Promise<number> {
+    const cubo = await mesCubo(m);
+    const reg = cubo.cierres.filter((c) => /\bnura\b/i.test(c[1]) || /\bnura\b/i.test(c[2])).reduce((a, c) => a + c[4], 0);
+    return Math.round(Math.min(INVERSION_ACORDADA.i24nura, NURA_PCT * reg));
+}
 export async function inversionPorMes(meses: string[]): Promise<InversionMeses> {
     const { inversionRango } = await import('./inversion');
     const { metaB2CPorMes } = await import('./metaGasto');
@@ -276,8 +284,9 @@ export async function inversionPorMes(meses: string[]): Promise<InversionMeses> 
         const r = await inversionRango([m]);
         if (m >= '2026-09' && (r.faltantes.length > 0 || r.copiados.length > 0)) {
             out[m] = {
-                porCanal: { ...INVERSION_ACORDADA, i24: i24Acordado(m), facebook: meta?.meses[m] ?? 0, meli: r.porCanal.meli ?? null },
-                faltante: r.porCanal.meli == null, fijada: true, aLaFecha: ['meli', 'facebook'],
+                porCanal: { ...INVERSION_ACORDADA, i24: i24Acordado(m), facebook: meta?.meses[m] ?? 0, meli: r.porCanal.meli ?? null,
+                    ...(m >= NURA_DESDE ? { i24nura: await nuraReinversion(m).catch(() => INVERSION_ACORDADA.i24nura) } : {}) },
+                faltante: r.porCanal.meli == null, fijada: true, aLaFecha: m >= NURA_DESDE ? ['meli', 'facebook', 'i24nura'] : ['meli', 'facebook'],
             };
             return;
         }
