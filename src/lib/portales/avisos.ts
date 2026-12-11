@@ -20,6 +20,7 @@
 //
 // Rendimiento medido (10-sep-2026): cargar el mercado son ~6 s (26,800 avisos del MLS +
 // 85,000 búsquedas con geo) y se cachea; calcular una inmobiliaria completa toma 0.3–0.8 s.
+import type { Document } from 'mongodb';
 import { getDb } from '../data';
 import { getKam } from '../kam';
 
@@ -293,6 +294,63 @@ export async function getMercado(forzar = false): Promise<Mercado> {
     return cargando;
 }
 
+
+/** Precio contra su colonia, demanda (personas cuya búsqueda calza) y competencia de UNA propiedad contra el mercado.
+ *  Sale del cuerpo de `datosDe` (dic-2026) para usarlo en toda la red («¿por qué no reciben leads?», Cobertura). */
+export function mercadoDeProp(M: Mercado, p: Document): { competencia: number; mercadoCerca: number; mismoTipoCerca: number; demanda: number; precioVsZona: number | null } {
+    const op = String(p.listing?.operation ?? '');
+    const tipo = String(p.type ?? '');
+        const c = coords(p.address);
+        const precio = Number(p.listing?.value);
+        if (!Number.isFinite(precio) || precio <= 0) return { competencia: 0, mercadoCerca: 0, mismoTipoCerca: 0, demanda: 0, precioVsZona: null };
+        const [lon, lat] = c ?? [0, 0];
+        const conGeo = c !== null;
+        const colonia = p.address?.neighborhood?.name ?? null;
+        const colKey = colonia ? String(colonia).toLowerCase().trim() : null;
+        const dLat = RADIO_KM / 111;
+        const dLon = RADIO_KM / (111 * Math.max(Math.cos(lat * Math.PI / 180), 0.2));
+
+        // ── competencia: mismo tipo y operación, ±25% de precio, a 1.5 km
+        // Se cuentan TRES cosas, no una. `competencia == 0` por sí sola no distingue entre
+        // "no hay mercado que ver" y "mi precio está fuera del rango de la zona", y son
+        // conclusiones opuestas. Auditado el 17-sep-2026 sobre los 348 avisos con lugar pagado
+        // y competencia cero: 47% eran zonas que el MLS no cubre y 42% avisos a 2.2× el
+        // mercado local (extremos de 13×). Ninguno era "ya se ve sin pagar".
+        let competencia = 0, mercadoCerca = 0, mismoTipoCerca = 0;
+        if (conGeo) porVecinos(M.gMls, op, lat, lon, (i) => {
+            if (Math.abs(M.mlsLat[i] - lat) > dLat || Math.abs(M.mlsLon[i] - lon) > dLon) return;
+            mercadoCerca++;
+            if (M.mlsTipo[i] !== tipo) return;
+            mismoTipoCerca++;
+            if (M.mlsPre[i] < precio * 0.75 || M.mlsPre[i] > precio * 1.25) return;
+            competencia++;
+        });
+        // ── demanda: personas distintas cuya búsqueda calza (geo o nombre de colonia)
+        const personas = new Set<string>();
+        const calza = (i: number) => {
+            if (precio < M.bMin[i] || precio > M.bMax[i]) return false;
+            const tp = M.bTipos[i];
+            return !(tp.size && !tp.has(tipo));
+        };
+        if (conGeo) porVecinos(M.gBusq, op, lat, lon, (i) => {
+            if (!calza(i)) return;
+            if (Math.abs(M.bLat[i] - lat) > dLat || Math.abs(M.bLon[i] - lon) > dLon) return;
+            personas.add(M.bPersona[i]);
+        });
+        // las búsquedas sin coordenadas entran por nombre de colonia (18% de los casos)
+        for (const i of (colKey ? M.bPorColonia.get(colKey) ?? [] : [])) {
+            if (M.bOp[i] === op && calza(i)) personas.add(M.bPersona[i]);
+        }
+        const demanda = personas.size;
+
+        // ── precio contra su colonia y tipo
+        const m2 = Number(p.attributes?.totalSurface);
+        const ref = colKey ? M.medianaM2.get(`${colKey}|${tipo}`) : undefined;
+        const precioVsZona = (ref && Number.isFinite(m2) && m2 > 0) ? (precio / m2) / ref : null;
+
+        return { competencia, mercadoCerca, mismoTipoCerca, demanda, precioVsZona };
+}
+
 // ───────────────────────────────────────── una inmobiliaria, en vivo
 const cacheInmo = new Map<string, { d: DatosInmo; ts: number }>();
 
@@ -347,53 +405,10 @@ export async function datosDe(inmo: string, forzar = false): Promise<DatosInmo> 
         // etiqueta y marcados como no destacables: no compiten por un lugar pagado.
         const destacable = op === 'sale' && !esTerreno && !COMERCIAL.has(tipo.split(' ')[0]);
 
-        const c = coords(p.address);
         const precio = Number(p.listing?.value);
         if (!Number.isFinite(precio) || precio <= 0) continue;
-        const [lon, lat] = c ?? [0, 0];
-        const conGeo = c !== null;
         const colonia = p.address?.neighborhood?.name ?? null;
-        const colKey = colonia ? String(colonia).toLowerCase().trim() : null;
-        const dLat = RADIO_KM / 111;
-        const dLon = RADIO_KM / (111 * Math.max(Math.cos(lat * Math.PI / 180), 0.2));
-
-        // ── competencia: mismo tipo y operación, ±25% de precio, a 1.5 km
-        // Se cuentan TRES cosas, no una. `competencia == 0` por sí sola no distingue entre
-        // "no hay mercado que ver" y "mi precio está fuera del rango de la zona", y son
-        // conclusiones opuestas. Auditado el 17-sep-2026 sobre los 348 avisos con lugar pagado
-        // y competencia cero: 47% eran zonas que el MLS no cubre y 42% avisos a 2.2× el
-        // mercado local (extremos de 13×). Ninguno era "ya se ve sin pagar".
-        let competencia = 0, mercadoCerca = 0, mismoTipoCerca = 0;
-        if (conGeo) porVecinos(M.gMls, op, lat, lon, (i) => {
-            if (Math.abs(M.mlsLat[i] - lat) > dLat || Math.abs(M.mlsLon[i] - lon) > dLon) return;
-            mercadoCerca++;
-            if (M.mlsTipo[i] !== tipo) return;
-            mismoTipoCerca++;
-            if (M.mlsPre[i] < precio * 0.75 || M.mlsPre[i] > precio * 1.25) return;
-            competencia++;
-        });
-        // ── demanda: personas distintas cuya búsqueda calza (geo o nombre de colonia)
-        const personas = new Set<string>();
-        const calza = (i: number) => {
-            if (precio < M.bMin[i] || precio > M.bMax[i]) return false;
-            const tp = M.bTipos[i];
-            return !(tp.size && !tp.has(tipo));
-        };
-        if (conGeo) porVecinos(M.gBusq, op, lat, lon, (i) => {
-            if (!calza(i)) return;
-            if (Math.abs(M.bLat[i] - lat) > dLat || Math.abs(M.bLon[i] - lon) > dLon) return;
-            personas.add(M.bPersona[i]);
-        });
-        // las búsquedas sin coordenadas entran por nombre de colonia (18% de los casos)
-        for (const i of (colKey ? M.bPorColonia.get(colKey) ?? [] : [])) {
-            if (M.bOp[i] === op && calza(i)) personas.add(M.bPersona[i]);
-        }
-        const demanda = personas.size;
-
-        // ── precio contra su colonia y tipo
-        const m2 = Number(p.attributes?.totalSurface);
-        const ref = colKey ? M.medianaM2.get(`${colKey}|${tipo}`) : undefined;
-        const precioVsZona = (ref && Number.isFinite(m2) && m2 > 0) ? (precio / m2) / ref : null;
+        const { competencia, mercadoCerca, mismoTipoCerca, demanda, precioVsZona } = mercadoDeProp(M, p);
 
         const fotos = (p.pictures ?? []).length;
         const videos = (p.videos ?? []).length + (p.virtualTour ? 1 : 0);

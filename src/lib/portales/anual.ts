@@ -250,16 +250,23 @@ export async function inventarioMeses(meses: string[], fresco = false): Promise<
 
 // ── inversión por mes y canal (Sheet «Investment Strategy» + deal de MeLi) ────────────────────────
 /** inversión de cada mes por clave de canal del Sheet (i24, i24nura, i24premier, meli, facebook, …). null = mes sin cargar. */
-export interface InversionMeses { meses: Record<string, { porCanal: Record<string, number | null>; faltante: boolean; copiaDe?: string; fijada?: boolean }> }
-/** Inversión ACORDADA por mes (Ale, 9-dic-2026: «la tienes bien clara… la dejamos fijada»). Se usa en los meses que el Sheet
- *  no tiene o trae copiados de otro mes (sep-2026 en adelante). Sin IVA, como el Sheet. MeLi NO va aquí: sale del deal
- *  (facturado ago–nov, paquete de $57,009 desde dic). i24 = bolsa de elevados + simples (el Premier de DH va dentro de la bolsa). */
+export interface InversionMeses { meses: Record<string, { porCanal: Record<string, number | null>; faltante: boolean; copiaDe?: string; fijada?: boolean; aLaFecha?: string[] }> }
+/** Inversión ACORDADA (Ale, 9/10-dic-2026: «la dejamos fijada»), SIN IVA, para los meses que el Sheet no tiene o trae copiados
+ *  (sep-2026 en adelante). i24 = facturas de DRIDCO (bolsa de destacados + paquete) + la cuenta de simples de Degohouse:
+ *    · sep: DRIDCO IMI-615472 $573,341.60 c/IVA = $494,260 + $15,000 + Degohouse $93,009.96 c/IVA = $80,181 → $589,441 (= el Sheet de agosto)
+ *    · oct: IMI-623252 $421,386.03 + IMI-623249 $70,891.04 + IMI-623593 $15,000 + Degohouse $80,181 → $587,458
+ *    · nov en adelante: $421,386 + $70,891 («$488k + $82k con IVA todos los meses», correo del 3-dic) + Degohouse $139,515.39
+ *      c/IVA = $120,272 (subió en noviembre) → $612,549
+ *  NURA = su línea del Sheet. Meta = campañas B2C de la cuenta (metaGasto.ts, a la fecha en el mes en curso). MeLi = el deal. */
+const I24_ACORDADO: Array<[string, number]> = [['2026-09', 589_441], ['2026-10', 587_458], ['2026-11', 612_549]];
+const i24Acordado = (m: string) => [...I24_ACORDADO].reverse().find(([desde]) => m >= desde)?.[1] ?? 589_441;
 export const INVERSION_ACORDADA: Record<string, number> = {
-    i24: 589_440, i24nura: 38_910, i24premier: 0, easybroker: 1_990, cyt: 4_917, doorvel: 708, facebook: 16_282,
-    propiedades: 0, lamudi: 0, ads: 0, otros: 0,
+    i24nura: 38_910, i24premier: 0, easybroker: 1_990, cyt: 4_917, doorvel: 708, propiedades: 0, lamudi: 0, ads: 0, otros: 0,
 };
 export async function inversionPorMes(meses: string[]): Promise<InversionMeses> {
     const { inversionRango } = await import('./inversion');
+    const { metaB2CPorMes } = await import('./metaGasto');
+    const meta = await metaB2CPorMes().catch(() => null);
     const out: InversionMeses['meses'] = {};
     // de uno en uno: cada mes trae su deal de MeLi (facturado / paquete / base + 6%)
     await Promise.all(meses.map(async (m) => {
@@ -268,7 +275,10 @@ export async function inversionPorMes(meses: string[]): Promise<InversionMeses> 
         if (m < '2026-01') { out[m] = { porCanal: {}, faltante: true }; return; }
         const r = await inversionRango([m]);
         if (m >= '2026-09' && (r.faltantes.length > 0 || r.copiados.length > 0)) {
-            out[m] = { porCanal: { ...INVERSION_ACORDADA, meli: r.porCanal.meli ?? null }, faltante: r.porCanal.meli == null, fijada: true };
+            out[m] = {
+                porCanal: { ...INVERSION_ACORDADA, i24: i24Acordado(m), facebook: meta?.meses[m] ?? 0, meli: r.porCanal.meli ?? null },
+                faltante: r.porCanal.meli == null, fijada: true, aLaFecha: ['meli', 'facebook'],
+            };
             return;
         }
         out[m] = { porCanal: r.porCanal, faltante: r.faltantes.length > 0, ...(r.copiados.length ? { copiaDe: r.copiados[0][1] } : {}) };
@@ -278,10 +288,9 @@ export async function inversionPorMes(meses: string[]): Promise<InversionMeses> 
 
 // ── cobertura del inventario publicado HOY ────────────────────────────────────────────────────────
 /** inmobiliaria · operación · tipo de inmueble · propiedades · con ≥1 lead 30 d · 60 d · 90 d · leads 30 d · 60 d · 90 d ·
- *  zombies (publicada hace 30+ días y sin ningún lead en 30 días) · y los zombies por motivo visible sin el scoring (v2, dic-2026):
- *  no se muestra (no difundida o fuera de línea en todo) · ficha débil (< 10 fotos o calidad i24 < 80) · casi nadie la ve (vistas
- *  i24 < la mitad del mercado) · resto (se muestra y la ficha está bien: precio, demanda o el asesor → el detalle por inmobiliaria) */
-export type CobFila = [string, 's' | 'r' | '', string, number, number, number, number, number, number, number, number, number, number, number, number];
+ *  zombies (publicada hace 30+ días y sin ningún lead en 30 días) · (v3, dic-2026) los zombies por MOTIVO, en el orden de
+ *  MOTIVOS (sinLeadsTipos.ts), con la misma regla que el detalle por inmobiliaria (`clasificar` de sinLeads.ts) */
+export type CobFila = [string, 's' | 'r' | '', string, number, number, number, number, number, number, number, number, ...number[]];
 export interface CoberturaView { generado: string; filas: CobFila[] }
 async function calcularCobertura(): Promise<CoberturaView> {
     const db = await getDb();
@@ -298,38 +307,25 @@ async function calcularCobertura(): Promise<CoberturaView> {
         (ult.get(p) ?? ult.set(p, []).get(p)!).push((g.t as Date).getTime());
     }
     const acc = new Map<string, CobFila>();
-    for await (const p of db.collection('properties').find({ 'status.last': 'published' },
-        { projection: { 'company._id': 1, 'listing.operation': 1, 'listing.publishOnPortals': 1, type: 1, 'status.history.status': 1, 'status.history.timestamp': 1, 'status.history.date': 1, 'status.history.createdAt': 1,
-            nfotos: { $size: { $ifNull: ['$pictures', []] } }, 'portals.inmuebles24.status': 1, 'portals.inmuebles24.type': 1, 'portals.inmuebles24.quality': 1,
-            'portals.inmuebles24.performance.views': 1, 'portals.mercadolibre.status': 1, 'portals.mercadolibre.type': 1, 'portals.propiedadesDotCom.status': 1,
-            'portals.casasyterrenos.status': 1, 'portals.easybroker.status': 1 } })) {
+    const { clasificar, PROY_CLASIFICAR, mercadoOnull } = await import('./sinLeads');
+    const { MOTIVOS } = await import('./sinLeadsTipos');
+    const M = await mercadoOnull(120_000);
+    for await (const p of db.collection('properties').find({ 'status.last': 'published' }, { projection: PROY_CLASIFICAR })) {
         const inmo = nombreDe.get(String(dig(p, 'company', '_id') ?? ''));
         if (!inmo) continue;
         const op = opDe(dig(p, 'listing', 'operation'));
         const tipo = String(p.type ?? '') || 'Sin tipo';
-        // desde cuándo está publicada (la última vez que entró a published)
-        const hist = ((dig(p, 'status', 'history') as Document[]) ?? []).map((e) => ({ t: fechaH(e), s: String(e.status ?? '') }))
-            .filter((e): e is { t: number; s: string } => e.t != null).sort((a, b) => a.t - b.t);
-        let desde: number | null = null;
-        for (const e of hist) { if (e.s === 'published') { if (desde == null) desde = e.t; } else desde = null; }
         const ts = ult.get(String(p._id)) ?? [];
         const n = (d: number) => ts.filter((t) => t >= ahora - d * DIA).length;
         const l30 = n(30), l60 = n(60), l90 = ts.length;
         const k = `${inmo}|${op}|${tipo}`;
-        const f = acc.get(k) ?? acc.set(k, [inmo, op, tipo, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).get(k)!;
+        const f = acc.get(k) ?? acc.set(k, [inmo, op, tipo, 0, 0, 0, 0, 0, 0, 0, 0, ...MOTIVOS.map(() => 0)]).get(k)!;
         f[3] += 1;
         if (l30) f[4] += 1; if (l60) f[5] += 1; if (l90) f[6] += 1;
         f[7] += l30; f[8] += l60; f[9] += l90;
-        if (!l30 && desde != null && desde <= ahora - 30 * DIA) {
-            f[10] += 1;
-            const po = (p.portals ?? {}) as Record<string, Document>;
-            const on = (x?: Document) => !!x && ['ONLINE', 'PUBLISHED'].includes(String(x.status ?? '').toUpperCase()) && String(x.type ?? '').toUpperCase() !== 'OFFLINE';
-            const muestra = dig(p, 'listing', 'publishOnPortals') !== false && ['inmuebles24', 'mercadolibre', 'propiedadesDotCom', 'casasyterrenos', 'easybroker'].some((x) => on(po[x]));
-            const q = po.inmuebles24?.quality, vl = dig(po.inmuebles24 ?? {}, 'performance', 'views', 'listing'), vm = dig(po.inmuebles24 ?? {}, 'performance', 'views', 'market');
-            if (!muestra) f[11] += 1;
-            else if (Number(p.nfotos ?? 0) < 10 || (typeof q === 'number' && q < 80)) f[12] += 1;
-            else if (typeof vl === 'number' && typeof vm === 'number' && vm > 0 && vl < vm / 2) f[13] += 1;
-            else f[14] += 1;
+        if (!l30) {
+            const c = clasificar(p, M, ahora);
+            if (c.dias != null && c.dias >= 30) { f[10] += 1; const j = 11 + MOTIVOS.indexOf(c.motivo); f[j] = Number(f[j]) + 1; }
         }
     }
     return { generado: new Date().toISOString(), filas: [...acc.values()] };
@@ -337,5 +333,5 @@ async function calcularCobertura(): Promise<CoberturaView> {
 /** Cobertura de hoy (caché 6 h). */
 export async function coberturaView(fresco = false): Promise<CoberturaView> {
     if (fresco) return calcularCobertura();
-    return unstable_cache(() => calcularCobertura(), ['portales-anual-cob-v2'], { revalidate: 21600, tags: ['portales-anual'] })();
+    return unstable_cache(() => calcularCobertura(), ['portales-anual-cob-v3'], { revalidate: 21600, tags: ['portales-anual'] })();
 }

@@ -644,6 +644,12 @@ Ale: «¿por portal y por inmobiliaria o un solo dashboard completo con filtros?
     scoring). Se abre desde Cobertura (Por inmobiliaria), «Destacados sin un lead» y «Uso del cupo» en Publicación.
   - Publicación: «¿Por qué no se usa?» bajo la bolsa de i24, simples y Oro Premium (sin asignar en el tool vs asignado sin
     publicar, por inmobiliaria con su motivo), leyenda de colores del uso del cupo y tooltip por celda.
+- **10-dic-2026:** uso del cupo = verde SÓLO al 100% (amarillo 70–99%, rojo < 70%; «(+N)» si hay de más); el dinero sin usar va en
+  chiquito. «¿Por qué no reciben leads?» usa UNA regla (`clasificar` en sinLeads.ts) para la red (Cobertura v3) y la inmobiliaria, con el
+  mercado del scoring (`getMercado` + `mercadoDeProp`, extraído de `datosDe`): No difundida → Caída en todos → Fuera de i24 → Recién →
+  Cara → Sin demanda → Ficha débil → Casi nadie la ve → Sin causa visible. Inversión sep+ = facturas de DRIDCO sin IVA + paquete de
+  Degohouse (`I24_ACORDADO` en anual.ts) y Meta = campañas B2C desde su API (`metaGasto.ts`; sin token en Vercel lee
+  `metaGasto.json`, se refresca con `node scripts/meta_gasto.mjs`).
 
 ## /portales → Asignación (fase 3, nov-2026)
 

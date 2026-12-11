@@ -4,17 +4,32 @@ import { useEffect, useRef, useState } from 'react';
 import { BLK, GRY, LGT, RED, R, f0, money, TablaOrden, type Col } from './piezas';
 import { MOTIVOS, type SinLeadFila, type SinLeadsView } from '@/lib/portales/sinLeadsTipos';
 
+/** qué es cada motivo (corto) y qué hacer */
+export const DESC_MOTIVO: Record<string, string> = {
+    'No difundida': 'El asesor tiene marcado «No difundir en portales» en la propiedad.',
+    'Caída en todos los portales': 'No está en línea en ningún portal (error del portal o del aviso).',
+    'Fuera de i24': 'Sólo está en MeLi / pcom: en i24 no está en línea, y i24 trae ~60% de los leads.',
+    'Recién publicada': 'Tiene menos de 30 días publicada.',
+    'Cara': 'Su $/m² está 30% o más arriba de la mediana de su colonia y tipo.',
+    'Sin demanda': 'Casi nadie busca algo así ahí (≤ 2 personas), o hay 10 veces más oferta parecida que gente buscando.',
+    'Ficha débil': 'Menos de 10 fotos o calidad de i24 menor a 80.',
+    'Casi nadie la ve': 'Está en i24, a precio y con demanda, pero tiene menos de la mitad de las vistas de un aviso parecido (casi siempre: es simple y el portal la manda al fondo).',
+    'Sin causa visible': 'Se muestra, está a precio, hay demanda, buena ficha y la ven… pero nadie escribe.',
+};
 export const QUE_HACER: Record<string, string> = {
-    'No se muestra': 'Que se publique: quitar «No difundir» o corregir el error del portal.',
-    'Recién publicada': 'Esperar: tiene menos de 30 días.',
-    'Cara': 'Hablar precio con el propietario: está 30%+ arriba de su colonia.',
-    'Sin demanda': 'Casi nadie busca algo así ahí, o hay 10 veces más oferta parecida que gente buscando: no gastar en destacarla; revisar precio.',
-    'Ficha débil': 'Mejorar la ficha: más fotos (10+), descripción y datos completos.',
-    'Casi nadie la ve': 'El portal la muestra poco: revisar nivel, título y primera foto.',
-    'Sin causa visible': 'Se muestra, el precio está en zona y hay demanda: revisar con el asesor (fotos, título, seguimiento).',
+    'No difundida': 'Que el asesor quite «No difundir en portales».',
+    'Caída en todos los portales': 'Corregir el error del portal (lo dice la columna Señales).',
+    'Fuera de i24': 'Revisar por qué no está en i24: falla de la API (OFFLINE), regla o sin cupo.',
+    'Recién publicada': 'Esperar.',
+    'Cara': 'Hablar precio con el propietario.',
+    'Sin demanda': 'No gastar en destacarla; revisar precio o si conviene tenerla.',
+    'Ficha débil': 'Más fotos (10+), descripción y datos completos.',
+    'Casi nadie la ve': 'Si vale la pena, subirla de nivel; si no, mejorar título y primera foto.',
+    'Sin causa visible': 'Revisarla con el asesor: fotos, título, cómo contesta.',
 };
 export const COLOR_MOTIVO: Record<string, string> = {
-    'No se muestra': RED, 'Recién publicada': GRY, 'Cara': '#C8642A', 'Sin demanda': '#7A8B99', 'Ficha débil': '#B08A5A', 'Casi nadie la ve': '#2E3A78', 'Sin causa visible': BLK,
+    'No difundida': RED, 'Caída en todos los portales': '#7A1A05', 'Fuera de i24': '#C8642A', 'Recién publicada': GRY, 'Cara': '#B9865A',
+    'Sin demanda': '#7A8B99', 'Ficha débil': '#B08A5A', 'Casi nadie la ve': '#2E3A78', 'Sin causa visible': BLK,
 };
 
 export default function SinLeads({ inmo, onClose, soloNiveles }: { inmo: string; onClose: () => void; soloNiveles?: string[] }) {
@@ -71,15 +86,14 @@ export default function SinLeads({ inmo, onClose, soloNiveles }: { inmo: string;
                                 <div key={m} onClick={() => setMot(mot === m ? null : m)} title={QUE_HACER[m]}
                                     style={{ border: `1px solid ${mot === m ? BLK : LGT}`, borderLeft: `4px solid ${COLOR_MOTIVO[m]}`, borderRadius: R, padding: '8px 10px', cursor: 'pointer', background: mot === m ? '#FAFAFA' : '#fff' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between' }}><b style={{ fontSize: 12 }}>{m}</b><span style={{ fontFamily: 'EB Garamond, serif', fontSize: 20, lineHeight: 1 }}>{n}</span></div>
-                                    <div style={{ fontSize: 10.5, color: '#777', marginTop: 3, lineHeight: 1.35 }}>{QUE_HACER[m]}</div>
+                                    <div style={{ fontSize: 10.5, color: '#777', marginTop: 3, lineHeight: 1.35 }}>{DESC_MOTIVO[m]} <b>{QUE_HACER[m]}</b></div>
                                 </div>
                             );
                         })}
                     </div>
                     <TablaOrden cols={cols} rows={filas} keyOf={(f) => f.id} orden0="motivo" minWidth={1100} />
                     <div style={{ fontSize: 10.5, color: '#888', marginTop: 6, lineHeight: 1.5 }}>
-                        Motivo = el primero que aplica en este orden: no se muestra → recién publicada → cara (30%+ sobre la mediana de $/m² de su colonia y tipo) →
-                        sin demanda (≤ 2 personas buscando algo así) → ficha débil (&lt; 10 fotos o calidad i24 &lt; 80) → casi nadie la ve (vistas &lt; la mitad del mercado) → sin causa visible.
+                        Motivo = el primero que aplica en este orden: no difundida → caída en todos → fuera de i24 → recién publicada → cara → sin demanda → ficha débil → casi nadie la ve → sin causa visible.
                         Precio, demanda y competencia: el scoring de avisos (MLS + búsquedas, a 1.5 km).
                     </div>
                 </>

@@ -20,7 +20,8 @@ import {
 import {
     BLK, GRY, LGT, RED, SEA, YEL, R, f0, money, pc, Spark, Delta, Tile, H2, ListaFocos, PorCanalChart, PorDiaChart, TablaOrden, type Col, type Ctx, type Opcion,
 } from './piezas';
-import SinLeads, { COLOR_MOTIVO, QUE_HACER } from './SinLeads';
+import SinLeads, { COLOR_MOTIVO, DESC_MOTIVO, QUE_HACER } from './SinLeads';
+import { MOTIVOS } from '@/lib/portales/sinLeadsTipos';
 
 type Dim = 'canal' | 'inmo';
 // = MELI_PAQUETE de lib/portales/inversion.ts. No se importa: inversion.ts carga deal.ts en caliente y eso mete el driver
@@ -94,7 +95,13 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
             t += v;
         }
         // mes en curso: el plan del Sheet se prorratea a los días corridos (MeLi no: lo facturado ya va a la fecha)
-        if (m.parcial) { const av = avanceMes(m); const ml = (!keys || keys.includes('meli')) ? x.porCanal.meli ?? 0 : 0; t = ((t - ml) * av.corridos) / av.total + ml; }
+        // (y Meta cuando viene de su API: es lo gastado a la fecha)
+        if (m.parcial) {
+            const av = avanceMes(m);
+            const fecha = x.aLaFecha ?? ['meli'];
+            const yaVa = Object.entries(x.porCanal).filter(([ck]) => fecha.includes(ck) && (!keys || keys.includes(PORTAL_DE_INVERSION[ck] ?? ''))).reduce((a, [, v]) => a + (v ?? 0), 0);
+            t = ((t - yaVa) * av.corridos) / av.total + yaVa;
+        }
         return t;
     };
     const invPeriodo = (keys: string[] | null): number | null | undefined => {
@@ -235,7 +242,7 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
         mes: m.mes, i, a: S[i], s: serieOp.s[i], r: serieOp.r[i], dias: Math.floor((ahora - new Date(m.hasta).getTime()) / DIA),
     }));
     const invCanales = porCanal.reduce((a, f) => a + (f.inv ?? 0), 0);
-    const notaInversion = 'Inversión = lo acordado por mes y canal (i24 bolsa + simples + Premier, MeLi facturado / paquete, EasyBroker, Casas y Terrenos, Doorvel, Meta). Canales sin costo (Monopolio, Tokko, WhatsApp…) salen «sin costo».';
+    const notaInversion = 'Inversión sin IVA: i24 = facturas de DRIDCO + paquete de simples de Degohouse; MeLi = facturado / paquete; Meta = campañas B2C (de su API, a la fecha); EasyBroker, Casas y Terrenos y Doorvel = lo acordado. Canales sin costo (Monopolio, Tokko, WhatsApp…) salen «sin costo».';
     const colNombre: Col<Fila> = {
         k: 'nombre', label: dim === 'canal' ? 'Canal' : 'Inmobiliaria', left: true, v: (f) => f.nombre,
         cell: (f) => (
@@ -255,8 +262,9 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
         return cob.filas.filter((f) => (!iset || iset.has(f[0])) && (filtro.op === 'todas' || (filtro.op === 'sale' ? f[1] === 's' : f[1] === 'r')));
     }, [cob, filtro]);
     const sumCob = (xs: NonNullable<typeof cobF>) => xs.reduce((a, f) => ({ n: a.n + f[3], c30: a.c30 + f[4], c60: a.c60 + f[5], c90: a.c90 + f[6], l30: a.l30 + f[7], l60: a.l60 + f[8], l90: a.l90 + f[9], z: a.z + f[10],
-        zNo: a.zNo + (f[11] ?? 0), zFicha: a.zFicha + (f[12] ?? 0), zVis: a.zVis + (f[13] ?? 0), zResto: a.zResto + (f[14] ?? 0) }),
-        { n: 0, c30: 0, c60: 0, c90: 0, l30: 0, l60: 0, l90: 0, z: 0, zNo: 0, zFicha: 0, zVis: 0, zResto: 0 });
+        zm: a.zm.map((x, i) => x + Number(f[11 + i] ?? 0)) }),
+        { n: 0, c30: 0, c60: 0, c90: 0, l30: 0, l60: 0, l90: 0, z: 0, zm: MOTIVOS.map(() => 0) });
+    const MOT_Z = MOTIVOS.filter((m) => m !== 'Recién publicada'); // los zombies ya tienen 30+ días
 
     return (
         <div>
@@ -465,12 +473,7 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
                 for (const f of cobF) { const kk = dim === 'canal' ? f[2] : f[0]; (grupos.get(kk) ?? grupos.set(kk, []).get(kk)!).push(f); }
                 const rows = [...grupos.entries()].map(([n, xs]) => ({ n, x: sumCob(xs) }));
                 const pz = (x: ReturnType<typeof sumCob>) => p1(x.z, x.n);
-                const motivosZ: Array<[string, number, string]> = [
-                    ['No se muestra', G.zNo, 'No difundida o fuera de línea en todos los portales'],
-                    ['Ficha débil', G.zFicha, 'Menos de 10 fotos o calidad i24 < 80'],
-                    ['Casi nadie la ve', G.zVis, 'Vistas en i24 < la mitad de un aviso parecido'],
-                    ['Se ve y no convence', G.zResto, 'Se muestra con buena ficha: precio, demanda o el asesor. Abre una inmobiliaria para ver cuál'],
-                ];
+                const zDe = (x: ReturnType<typeof sumCob>, m: string) => x.zm[MOTIVOS.indexOf(m as (typeof MOTIVOS)[number])] ?? 0;
                 const una = filtro.inmos?.length === 1 ? filtro.inmos[0] : null;
                 return (
                     <>
@@ -483,19 +486,19 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
                         </div>
                         <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.5px', margin: '4px 0 6px' }}>¿Por qué los {f0(G.z)} zombies no reciben leads?</div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(200px,1fr))', gap: 8, marginBottom: 6 }}>
-                            {motivosZ.map(([m, n, t]) => (
+                            {MOT_Z.filter((m) => zDe(G, m) > 0).map((m) => (
                                 <div key={m} style={{ border: `1px solid ${LGT}`, borderLeft: `4px solid ${COLOR_MOTIVO[m] ?? BLK}`, borderRadius: R, padding: '8px 10px' }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}><b style={{ fontSize: 12 }}>{m}</b>
-                                        <span><span style={{ fontFamily: 'EB Garamond, serif', fontSize: 22 }}>{f0(n)}</span> <span style={{ fontSize: 11, color: '#888' }}>{pc(p1(n, G.z))}</span></span></div>
-                                    <div style={{ fontSize: 10.5, color: '#777', lineHeight: 1.35, marginTop: 2 }}>{t}{QUE_HACER[m] ? `. ${QUE_HACER[m]}` : ''}</div>
+                                        <span><span style={{ fontFamily: 'EB Garamond, serif', fontSize: 22 }}>{f0(zDe(G, m))}</span> <span style={{ fontSize: 11, color: '#888' }}>{pc(p1(zDe(G, m), G.z))}</span></span></div>
+                                    <div style={{ fontSize: 10.5, color: '#777', lineHeight: 1.35, marginTop: 2 }}>{DESC_MOTIVO[m]} <b style={{ color: '#555' }}>{QUE_HACER[m]}</b></div>
                                 </div>
                             ))}
                         </div>
-                        <Nota>Para separar «cara», «sin demanda» y lo demás propiedad por propiedad: botón «¿Por qué?» de cada inmobiliaria (Por inmobiliaria) — revisa su precio contra la colonia y las búsquedas que calzan.</Nota>
+                        <Nota>El primer motivo que aplica gana, en este orden. Precio contra la colonia y búsquedas: el mismo mercado que el scoring de avisos (MLS + búsquedas a 1.5 km). Para verlo propiedad por propiedad: «¿Por qué?» de cada inmobiliaria (Por inmobiliaria).</Nota>
                         {una && !diag && <button onClick={() => setDiag(una)} style={btnDiag}>Ver por qué no reciben leads las propiedades de {una} →</button>}
                         {diag && <SinLeads inmo={diag} onClose={() => setDiag(null)} />}
                         <div style={{ marginTop: 10 }}>
-                            <TablaOrden<{ n: string; x: ReturnType<typeof sumCob> }> rows={rows} keyOf={(r) => r.n} orden0="n" limite={limite} nota={notaLim} minWidth={980}
+                            <TablaOrden<{ n: string; x: ReturnType<typeof sumCob> }> rows={rows} keyOf={(r) => r.n} orden0="n" limite={limite} nota={notaLim} minWidth={1400}
                                 cols={[
                                     { k: 'nombre', label: dim === 'canal' ? 'Tipo de inmueble' : 'Inmobiliaria', left: true, v: (r) => r.n, cell: (r) => <b>{r.n}</b> },
                                     { k: 'n', label: 'Propiedades', v: (r) => r.x.n },
@@ -505,10 +508,7 @@ export default function Dashboard({ c, S, focos, irA, inv, cob, pub, opciones, p
                                     { k: 'c30', label: 'Con lead 30 d', v: (r) => p1(r.x.c30, r.x.n), cell: (r) => pc(p1(r.x.c30, r.x.n)) },
                                     { k: 'z', label: 'Zombies', v: (r) => r.x.z, cell: (r) => <span>{f0(r.x.z)} <span style={{ color: '#888', fontWeight: 400 }}>({pc(pz(r.x))})</span></span>,
                                         td: (r) => ((pz(r.x) ?? 0) >= 30 ? { color: RED, fontWeight: 700 } : {}) },
-                                    { k: 'zno', label: 'No se muestran', v: (r) => r.x.zNo },
-                                    { k: 'zfi', label: 'Ficha débil', v: (r) => r.x.zFicha },
-                                    { k: 'zvi', label: 'Casi nadie la ve', v: (r) => r.x.zVis },
-                                    { k: 'zre', label: 'Se ve y no convence', v: (r) => r.x.zResto },
+                                    ...MOT_Z.map((m) => ({ k: `z:${m}`, label: m, title: DESC_MOTIVO[m], v: (r: { x: ReturnType<typeof sumCob> }) => zDe(r.x, m) || null })),
                                     ...(dim === 'inmo' ? [{ k: 'diag', label: '', v: () => null, cell: (r: { n: string }) => <button onClick={(e) => { e.stopPropagation(); setDiag(r.n); }} style={{ ...btnDiag, margin: 0, padding: '3px 8px' }}>¿Por qué? →</button> }] : []),
                                 ]} />
                         </div>

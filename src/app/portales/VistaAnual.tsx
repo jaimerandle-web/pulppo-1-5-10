@@ -779,9 +779,10 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
     };
     const uso = (x: { cupo: number; pub: number }) => {
         if (!x.cupo && !x.pub) return <span style={{ color: GRY }}>—</span>;
-        const u = x.cupo ? Math.round((100 * x.pub) / x.cupo) : null;
-        const c = u == null ? '#555' : u < 70 ? RED : u > 105 ? '#8A6D00' : SEA;
-        return <span><b style={{ color: c }}>{x.pub}</b><span style={{ color: '#888' }}> / {x.cupo}</span></span>;
+        // Ale (10-dic-2026): lo asignado se tiene que usar al 100%: completo = verde; le falta poco = amarillo; < 70% = rojo
+        const u = x.cupo ? (100 * x.pub) / x.cupo : null;
+        const c = u == null ? '#555' : u >= 100 ? SEA : u >= 70 ? '#C99A00' : RED;
+        return <span><b style={{ color: c }}>{x.pub}</b><span style={{ color: '#888' }}> / {x.cupo}</span>{u != null && u > 100 ? <span style={{ color: '#888', fontSize: 10.5 }}> (+{x.pub - x.cupo})</span> : null}</span>;
     };
     return (
         <div>
@@ -802,16 +803,16 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
                         {premierN > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span><span style={{ display: 'inline-block', width: 8, height: 8, background: '#A8822B', marginRight: 5 }} />Premier (Diamond House)</span><span>{f0(premierN)} · {money(usadoPremier)}</span></div>}
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: libre >= 0 ? '#8A6D00' : RED }}>
                             <span>{libre >= 0 ? 'Sin usar' : 'Nos pasamos'}</span>
-                            <span>{money(Math.abs(libre))}{libre > 0 && precio('Súper destacado') ? ` ≈ ${Math.floor(libre / precio('Súper destacado'))} súper destacados` : ''}</span>
+                            <span>{libre > 0 && precio('Súper destacado') ? `≈ ${Math.floor(libre / precio('Súper destacado'))} súper destacados ` : ''}<span style={{ fontWeight: 400, fontSize: 10.5, color: '#999' }}>{money(Math.abs(libre))}</span></span>
                         </div>
                     </div>
                     {libre > 0 && (
                         <PorQue titulo="¿Por qué no se usa?" items={[
-                            ...(bolsa - asignadoI24 > 0 ? [`${money(bolsa - asignadoI24)} de la bolsa no está asignado a ninguna inmobiliaria en el tool (lo asignado suma ${money(asignadoI24)}).`] : [`Lo asignado en el tool (${money(asignadoI24)}) cubre la bolsa: lo que sobra son lugares asignados que no están en línea.`]),
-                            `${money(hI24.reduce((a, x) => a + x.$, 0))} son lugares asignados que no están en línea (${f0(hI24.reduce((a, x) => a + x.falta, 0))} avisos en ${hI24.length} inmobiliarias):`,
-                            ...hI24.slice(0, 8).map((x) => <span key={x.n}>· <b>{x.n}</b>: {x.falta} sin usar ({money(x.$)}) — {x.porque}</span>),
+                            ...(bolsa - asignadoI24 > 0 ? [<span key="na">Parte de la bolsa no está asignada a nadie en el tool <span style={{ color: '#999', fontSize: 10.5 }}>({money(bolsa - asignadoI24)})</span>.</span>] : ['Lo asignado en el tool ya cubre la bolsa: lo que falta son lugares asignados que no están en línea.']),
+                            <span key="t"><b>{f0(hI24.reduce((a, x) => a + x.falta, 0))} destacados asignados no están en línea</b>, en {hI24.length} inmobiliarias <span style={{ color: '#999', fontSize: 10.5 }}>({money(hI24.reduce((a, x) => a + x.$, 0))})</span>:</span>,
+                            ...hI24.slice(0, 8).map((x) => <span key={x.n}>· <b>{x.n}</b>: {x.falta} sin usar — {x.porque}</span>),
                             ...(hI24.length > 8 ? [`· y ${hI24.length - 8} inmobiliarias más (tabla «Uso del cupo», abajo).`] : []),
-                            ...(sobraI24 > 0 ? [`Al revés, ${money(sobraI24)} se usan de más en inmobiliarias que tienen más destacados en línea que su cupo.`] : []),
+                            ...(sobraI24 > 0 ? [<span key="s">Al revés, hay inmobiliarias con más destacados en línea que su cupo <span style={{ color: '#999', fontSize: 10.5 }}>({money(sobraI24)})</span>.</span>] : []),
                         ]} />
                     )}
                     <div style={{ borderTop: `1px solid ${LGT}`, marginTop: 8, paddingTop: 8, fontSize: 11.5 }}>
@@ -943,13 +944,13 @@ function Publicacion({ pub, filtro }: { pub: PublicacionView | null; filtro: Fil
             </div>
 
             <H2 sub={<>Cada celda = <b>en línea / asignado</b> en el tool. El color dice qué tanto usa su cupo:{' '}
-                <b style={{ color: RED }}>rojo</b> = usa menos del 70% (pagamos lugares que no se están usando) ·{' '}
-                <b style={{ color: SEA }}>verde</b> = entre 70% y 105% · <b style={{ color: '#8A6D00' }}>dorado</b> = tiene más en línea de lo que se le asignó ·{' '}
+                <b style={{ color: SEA }}>verde</b> = usa todo lo asignado · <b style={{ color: '#C99A00' }}>amarillo</b> = le falta poco (70–99%) ·{' '}
+                <b style={{ color: RED }}>rojo</b> = usa menos del 70% · (+N) = tiene más en línea de lo asignado ·{' '}
                 <span style={{ color: GRY }}>—</span> = sin cupo. Pasa el cursor por una celda para ver por qué. Súper destacado y destacado incluyen sus zona demand (y el Premier). Clic en un encabezado para ordenar.</>}>Uso del cupo por inmobiliaria</H2>
             <TablaOrden rows={tabla} keyOf={(r) => r.n} orden0="hueco" minWidth={900}
                 cols={[
                     { k: 'n', label: 'Inmobiliaria', left: true, v: (r) => r.n, cell: (r) => <b>{r.n}</b> },
-                    { k: 'hueco', label: 'Lugares sin usar', title: 'Asignado − en línea en súper destacado, destacado y Oro Premium', v: (r) => hueco(r), td: (r) => (hueco(r) ? { color: RED, fontWeight: 700 } : { color: GRY }) },
+                    { k: 'hueco', label: 'Destacados sin usar', title: 'Asignado − en línea en súper destacado, destacado y Oro Premium', v: (r) => hueco(r), td: (r) => (hueco(r) ? { color: RED, fontWeight: 700 } : { color: GRY }) },
                     { k: 'sd', label: 'i24 súper dest.', v: (r) => pctUso(r.sd), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.sd, r.off24)}>{uso(r.sd)}</span> },
                     { k: 'd', label: 'i24 destacado', v: (r) => pctUso(r.d), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.d, r.off24)}>{uso(r.d)}</span> },
                     { k: 's', label: 'i24 simple', v: (r) => pctUso(r.s), cell: (r) => <span title={porqueCelda(r.n, 'Inmuebles24', r.s, r.off24)}>{uso(r.s)}</span> },
