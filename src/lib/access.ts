@@ -18,7 +18,8 @@ const FALLBACK_EMAILS: string[] = [
     'leonardoherrera@tuhabi.mx', // externo (Habi)
     'multimediapulppo@pulppo.com',
     'bibiana@pulppo.com',
-    'claudio@pulppo.com'
+    'claudio@pulppo.com',
+    'leads@pulppo.com' // cuenta compartida de Marketing (dic-2026)
 ];
 
 export function allowedEmails(): string[] {

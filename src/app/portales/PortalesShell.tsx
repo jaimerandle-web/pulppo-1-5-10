@@ -32,6 +32,13 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 export default function PortalesShell() {
     const hoy = useMemo(() => new Date(Date.now() - 6 * 3600 * 1000), []);
     const [section, setSection] = useState<Section>('dashboard');
+    // ?section=… permite entrar directo desde el menú de Herramientas (p. ej. Asignación).
+    // Se lee en un efecto para no romper la hidratación.
+    useEffect(() => {
+        const s = new URLSearchParams(window.location.search).get('section') as Section | null;
+        const validas: Section[] = ['dashboard', 'tablero', 'portal', 'inmos', 'publicacion', 'asignacion', 'resumen', 'inversion', 'leads', 'embudo', 'inmobiliarias', 'pulso', 'historico', 'comoleer'];
+        if (s && validas.includes(s)) setSection(s);
+    }, []);
     const [modo, setModo] = useState<'analisis' | 'presentacion'>('analisis');
     const [portal, setPortal] = useState('i24');
     const [secs, setSecs] = useState<Set<SeccionP>>(new Set(['volumen', 'mezcla', 'atencion', 'contacto', 'embudo']));
