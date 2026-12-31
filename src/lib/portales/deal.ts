@@ -1,4 +1,8 @@
-// El "deal MeLi": MercadoLibre cobra base fija $152,800 + 6% de la comisión de las operaciones
+// 🗄️ HISTÓRICO · RESPALDO (30-dic-2026): este deal murió en ago-2026. Desde entonces MeLi es paquete
+// fijo y ya no hay 6%. El módulo se queda sólo para que ene–jul 2026 sigan saliendo con su inversión
+// real en /portales y como registro de cómo se conciliaba. No hay que mantenerlo ni revisarlo cada mes.
+//
+// El "deal MeLi": MercadoLibre cobraba base fija $152,800 + 6% de la comisión de las operaciones
 // que le atribuye. Ese 6% es la parte variable de la inversión del canal, y sin él no hay CPA
 // ni ROI de MeLi.
 //

@@ -910,7 +910,7 @@ export default function InmobiliariasTab({ section = 'inmobiliarias', op, setOp 
                 </Seccion>
 
                 {!v.inmobiliaria && v.filtro.operacion === 'todas' && (
-                    <Seccion titulo="Deal MercadoLibre" sub="Hasta julio 2026: base $152,800 + 6% de la comisión del deal (las banderas dicen qué revisar). Agosto–noviembre: lo facturado por MeLi. Desde diciembre: paquete fijo de $57,009."
+                    <Seccion titulo="Deal MercadoLibre · histórico" sub="Ya no aplica: se queda como respaldo de ene–jul 2026 (base $152,800 + 6% de la comisión del deal). Agosto–noviembre: lo facturado por MeLi. Desde diciembre: paquete fijo de $57,009, sin 6%."
                         info={<>Ninguna regla de Mongo reproduce los meses ya conciliados, así que la tabla es una <b>lista de revisión</b>, no el monto a pagar.</>}>
                         {ia && <Tabla head={['Mes', 'Inversión MeLi', 'De dónde sale']} min={420}>
                             {ia.meli.map((m) => (
