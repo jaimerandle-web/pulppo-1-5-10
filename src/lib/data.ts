@@ -10,7 +10,8 @@ export async function getDb(): Promise<Db> {
     const uri = process.env.MONGO_URI;
     if (!uri) throw new Error('Falta MONGO_URI (variable de entorno). Ver .env.example');
     if (!client) {
-        client = new MongoClient(uri, { serverSelectionTimeoutMS: 20000 });
+        // El tablero solo lee: va a un secundario para no competir con el CRM en el primario.
+        client = new MongoClient(uri, { serverSelectionTimeoutMS: 20000, readPreference: 'secondaryPreferred' });
         await client.connect();
     }
     return client.db('pulppo');
