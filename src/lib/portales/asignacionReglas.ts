@@ -24,7 +24,7 @@ export const REGLAS_DEFAULT: Reglas = {
 };
 
 /** Precio de lista mensual sin IVA (hoja Calculadora; esto es el respaldo si no se pudo leer). */
-export const PRECIOS_DEFAULT = { sdzd: 650.78, sd: 521.39, dzd: 423.09, d: 338.96, simple: 15 };
+export const PRECIOS_DEFAULT = { sdzd: 650.78, sd: 521.39, dzd: 423.09, d: 338.96, simple: 20 }; // simple $20 desde dic-2026 (cuenta Degohouse $120K)
 export type Precios = typeof PRECIOS_DEFAULT;
 export function preciosDe(p: Record<string, number> | undefined): Precios {
     const x = p ?? {};
